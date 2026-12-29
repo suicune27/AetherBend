@@ -1,0 +1,268 @@
+{
+  "entities": {
+    "Bender": {
+      "title": "Bender Profile",
+      "description": "Public elemental bender progression profile without PII.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID matching the document ID."
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Public bender name (1-40 characters)."
+        },
+        "favoriteElement": {
+          "type": "string",
+          "enum": ["FIRE", "EARTH", "WATER", "AIR"],
+          "description": "Preferred elemental discipline."
+        },
+        "fireXp": {
+          "type": "integer",
+          "description": "Cumulative XP earned with Fire."
+        },
+        "earthXp": {
+          "type": "integer",
+          "description": "Cumulative XP earned with Earth."
+        },
+        "waterXp": {
+          "type": "integer",
+          "description": "Cumulative XP earned with Water."
+        },
+        "airXp": {
+          "type": "integer",
+          "description": "Cumulative XP earned with Air."
+        },
+        "totalXp": {
+          "type": "integer",
+          "description": "Sum of all elemental XP."
+        },
+        "wins": {
+          "type": "integer",
+          "description": "Total duel victories."
+        },
+        "losses": {
+          "type": "integer",
+          "description": "Total duel defeats."
+        },
+        "publicProfile": {
+          "type": "boolean",
+          "description": "Whether this bender appears on the global leaderboard."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written with FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written with FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "userId",
+        "displayName",
+        "favoriteElement",
+        "fireXp",
+        "earthXp",
+        "waterXp",
+        "airXp",
+        "totalXp",
+        "wins",
+        "losses",
+        "publicProfile",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Room": {
+      "title": "PvP Duel Room",
+      "description": "Six-character room code lobby and match lifecycle record for 1v1 PvP duels.",
+      "type": "object",
+      "properties": {
+        "roomCode": {
+          "type": "string",
+          "description": "6-character uppercase room code."
+        },
+        "hostUid": {
+          "type": "string",
+          "description": "UID of the room creator."
+        },
+        "hostName": {
+          "type": "string",
+          "description": "Display name of the host."
+        },
+        "hostElement": {
+          "type": "string",
+          "enum": ["FIRE", "EARTH", "WATER", "AIR"],
+          "description": "Element chosen by host."
+        },
+        "guestUid": {
+          "type": "string",
+          "description": "UID of the joining opponent."
+        },
+        "guestName": {
+          "type": "string",
+          "description": "Display name of the joining opponent."
+        },
+        "guestElement": {
+          "type": "string",
+          "enum": ["FIRE", "EARTH", "WATER", "AIR"],
+          "description": "Element chosen by guest."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["WAITING", "ACTIVE", "FINISHED"],
+          "description": "Room lifecycle status."
+        },
+        "memberUids": {
+          "type": "array",
+          "description": "Bounded list (1-2) of participant UIDs."
+        },
+        "hostHp": {
+          "type": "integer",
+          "description": "Current HP reported for host (0-100)."
+        },
+        "guestHp": {
+          "type": "integer",
+          "description": "Current HP reported for guest (0-100)."
+        },
+        "winnerUid": {
+          "type": "string",
+          "description": "UID of the match winner once FINISHED."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written with FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written with FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "roomCode",
+        "hostUid",
+        "hostName",
+        "hostElement",
+        "status",
+        "memberUids",
+        "hostHp",
+        "guestHp",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "DuelState": {
+      "title": "Live Duel Player State",
+      "description": "Real-time position, facing, stance, and elemental cast action for one player in an active PvP room.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Participant UID matching document ID."
+        },
+        "roomCode": {
+          "type": "string",
+          "description": "Parent room code."
+        },
+        "memberUids": {
+          "type": "array",
+          "description": "Denormalized participant UIDs from parent room."
+        },
+        "x": {
+          "type": "number",
+          "description": "World X position inside arena."
+        },
+        "y": {
+          "type": "number",
+          "description": "World Y elevation on ramps/platform."
+        },
+        "z": {
+          "type": "number",
+          "description": "World Z position inside arena."
+        },
+        "yaw": {
+          "type": "number",
+          "description": "Camera yaw angle in radians."
+        },
+        "hp": {
+          "type": "integer",
+          "description": "Player health points (0-100)."
+        },
+        "element": {
+          "type": "string",
+          "enum": ["FIRE", "EARTH", "WATER", "AIR"],
+          "description": "Active element."
+        },
+        "stance": {
+          "type": "string",
+          "enum": ["IDLE", "CAST", "SWEEP", "WALL", "SHOCKWAVE", "DEFLECT", "DASH", "FLY"],
+          "description": "Current pose/stance."
+        },
+        "actionSeq": {
+          "type": "integer",
+          "description": "Monotonic counter for triggering cast actions on opponent device."
+        },
+        "actionType": {
+          "type": "string",
+          "enum": ["NONE", "BOLT", "SWEEP", "WALL", "SHOCKWAVE", "REFLECT"],
+          "description": "Most recent triggered spell."
+        },
+        "actionAimX": {
+          "type": "number",
+          "description": "Aim vector X component."
+        },
+        "actionAimY": {
+          "type": "number",
+          "description": "Aim vector Y component."
+        },
+        "actionAimZ": {
+          "type": "number",
+          "description": "Aim vector Z component."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written with FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "uid",
+        "roomCode",
+        "memberUids",
+        "x",
+        "y",
+        "z",
+        "yaw",
+        "hp",
+        "element",
+        "stance",
+        "actionSeq",
+        "actionType",
+        "actionAimX",
+        "actionAimY",
+        "actionAimZ",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/benders/{userId}": {
+      "schema": { "$ref": "Bender" },
+      "description": "Public non-PII elemental progression and global leaderboard entries."
+    },
+    "/rooms/{roomCode}": {
+      "schema": { "$ref": "Room" },
+      "description": "Room-code matchmaking lobbies for live 1v1 PvP duels."
+    },
+    "/rooms/{roomCode}/states/{playerUid}": {
+      "schema": { "$ref": "DuelState" },
+      "description": "Real-time 1v1 duel state sync documents scoped to room participants."
+    }
+  }
+}

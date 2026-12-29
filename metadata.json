@@ -1,0 +1,6 @@
+{
+  "name": "Aetherbend 1v1",
+  "description": "First-person 3D elemental bending 1v1 duel game with OpenGL ES 3.0 arena, gesture combat, smart AI bot navigation, and Firebase PvP multiplayer.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

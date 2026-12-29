@@ -1,0 +1,665 @@
+package com.example.ui
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ExitToApp
+import androidx.compose.material.icons.automirrored.filled.VolumeOff
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Bolt
+import androidx.compose.material.icons.filled.FlashOn
+import androidx.compose.material.icons.filled.FlightLand
+import androidx.compose.material.icons.filled.FlightTakeoff
+import androidx.compose.material.icons.filled.Replay
+import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.Videocam
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import com.example.R
+import com.example.data.LiveDuelState
+import com.example.game.DuelSimulation
+import com.example.game.DuelSurfaceView
+import com.example.game.ElementStatus
+import com.example.game.HudSnapshot
+import com.example.game.JoystickUiState
+import com.example.game.LocalSyncPacket
+import com.example.game.SoundAndHaptics
+import com.example.ui.theme.AetherGold
+import com.example.ui.theme.BasaltSurface
+import com.example.ui.theme.BasaltSurfaceElevated
+import com.example.ui.theme.HealthDanger
+import com.example.ui.theme.HealthGood
+import com.example.ui.theme.HealthWarn
+import com.example.ui.theme.ObsidianVoid
+import com.example.ui.theme.StoneBorder
+import com.example.ui.theme.TextMuted
+import com.example.ui.theme.TextPrimary
+import com.example.ui.theme.TextSecondary
+
+@Composable
+fun DuelArenaScreen(
+    config: ActiveDuelConfig,
+    remoteState: LiveDuelState?,
+    onPushSyncPacket: (LocalSyncPacket) -> Unit,
+    onMatchFinished: (won: Boolean, playerHp: Int, opponentHp: Int, xpEarned: Long) -> Unit,
+    onRematch: () -> Unit,
+    onExitToLobby: () -> Unit,
+) {
+    BackHandler { onExitToLobby() }
+    val context = LocalContext.current
+    var hud by remember(config.duelId) { mutableStateOf(HudSnapshot()) }
+    var joystick by remember(config.duelId) { mutableStateOf(JoystickUiState()) }
+    var muted by remember { mutableStateOf(false) }
+
+    val sound = remember(config.duelId) { SoundAndHaptics(context) }
+    val sim = remember(config.duelId) {
+        DuelSimulation(
+            playerElement = config.playerElement,
+            opponentElement = config.opponentElement,
+            isPvp = config.isPvp,
+            isHost = config.isHost,
+            isPractice = config.isPractice,
+            aiDifficulty = config.aiDifficulty,
+            soundAndHaptics = sound,
+            onHudSnapshot = { snapshot -> hud = snapshot },
+            onSyncPacket = onPushSyncPacket,
+            onMatchFinished = onMatchFinished,
+        )
+    }
+
+    LaunchedEffect(remoteState) {
+        if (remoteState != null) sim.applyRemoteState(remoteState)
+    }
+
+    DisposableEffect(config.duelId) {
+        onDispose { sound.release() }
+    }
+
+    Box(modifier = Modifier.fillMaxSize().background(ObsidianVoid)) {
+        // Full-bleed 60 FPS OpenGL ES 3.0 Arena
+        AndroidView(
+            factory = { ctx ->
+                DuelSurfaceView(ctx, sim) { state -> joystick = state }
+            },
+            modifier = Modifier.fillMaxSize().testTag("gl_arena_surface"),
+        )
+
+        // Subtle screen-edge impact / status / Avatar State vignette
+        val edgeColor = when {
+            hud.playerHitFlash > 0.12f -> HealthDanger.copy(alpha = (hud.playerHitFlash * 0.36f).coerceAtMost(0.36f))
+            hud.avatarActive -> AetherGold.copy(alpha = 0.24f)
+            hud.playerStatus == ElementStatus.CHILL -> Color(0xFF42E5FF).copy(alpha = 0.20f)
+            hud.playerStatus == ElementStatus.BURN -> Color(0xFFFF5E1A).copy(alpha = 0.20f)
+            else -> Color.Transparent
+        }
+        if (edgeColor.alpha > 0.01f) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.radialGradient(
+                            colorStops = arrayOf(
+                                0.56f to Color.Transparent,
+                                1.0f to edgeColor,
+                            )
+                        )
+                    )
+            )
+        }
+
+        // Dynamic translucent virtual joystick ring (left movement zone)
+        if (joystick.active && !hud.matchEnded) {
+            val ringColor = config.playerElement.glowColor
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val origin = Offset(joystick.originX, joystick.originY)
+                val thumb = Offset(joystick.thumbX, joystick.thumbY)
+                val r = joystick.radiusPx
+                drawCircle(
+                    color = Color.Black.copy(alpha = 0.26f),
+                    radius = r,
+                    center = origin,
+                )
+                drawCircle(
+                    color = ringColor.copy(alpha = 0.58f),
+                    radius = r,
+                    center = origin,
+                    style = Stroke(width = 3.5f),
+                )
+                drawCircle(
+                    color = AetherGold.copy(alpha = 0.22f),
+                    radius = r * 0.52f,
+                    center = origin,
+                    style = Stroke(width = 2f),
+                )
+                drawLine(
+                    color = ringColor.copy(alpha = 0.42f),
+                    start = origin,
+                    end = thumb,
+                    strokeWidth = 3f,
+                )
+                drawCircle(
+                    color = ringColor.copy(alpha = 0.85f),
+                    radius = r * 0.30f,
+                    center = thumb,
+                )
+                drawCircle(
+                    color = Color.White.copy(alpha = 0.88f),
+                    radius = r * 0.14f,
+                    center = thumb,
+                )
+            }
+        }
+
+        // Minimal Center Aim Reticle
+        if (!hud.matchEnded) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .size(if (hud.isDeflecting) 28.dp else if (hud.avatarActive) 16.dp else 10.dp)
+                    .clip(RoundedCornerShape(99.dp))
+                    .background(
+                        when {
+                            hud.avatarActive -> AetherGold.copy(alpha = 0.72f)
+                            hud.isDeflecting -> config.playerElement.glowColor.copy(alpha = 0.35f)
+                            else -> Color.White.copy(alpha = 0.42f)
+                        }
+                    )
+            )
+        }
+
+        // Top HUD Overlay
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .windowInsetsPadding(WindowInsets.safeDrawing)
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.Top,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            // Player HP Bar
+            HealthBarCard(
+                label = "YOU • ${config.playerElement.displayName.uppercase()}",
+                hp = hud.playerHp,
+                accent = if (hud.avatarActive) AetherGold else config.playerElement.primaryColor,
+                badge = when {
+                    hud.avatarActive -> "AVATAR"
+                    hud.isFlying -> "FLIGHT"
+                    hud.isDeflecting -> "DEFLECT"
+                    hud.playerOnHighGround -> "HIGH GROUND"
+                    else -> null
+                },
+                status = hud.playerStatus,
+                alignEnd = false,
+                modifier = Modifier.width(224.dp),
+            )
+
+            // Center Timer & Utility Controls
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = BasaltSurface.copy(alpha = 0.72f),
+                border = BorderStroke(1.dp, StoneBorder.copy(alpha = 0.8f)),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    modifier = Modifier.padding(horizontal = 6.dp),
+                ) {
+                    Text(
+                        text = if (config.isPractice) "DOJO • ${hud.practiceHits}" else formatTimer(hud.matchTimeSec),
+                        style = MaterialTheme.typography.titleMedium,
+                        color = AetherGold,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(horizontal = 8.dp),
+                    )
+                    IconButton(
+                        onClick = { sim.toggleCameraMode() },
+                        modifier = Modifier.testTag("camera_toggle_button"),
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                Icons.Filled.Videocam,
+                                contentDescription = stringResource(R.string.cd_toggle_camera),
+                                tint = TextPrimary,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Text(
+                                text = if (hud.isThirdPerson) "3P" else "1P",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = AetherGold,
+                            )
+                        }
+                    }
+                    IconButton(
+                        onClick = {
+                            muted = !muted
+                            sound.muted = muted
+                        },
+                        modifier = Modifier.testTag("audio_toggle_button"),
+                    ) {
+                        Icon(
+                            if (muted) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp,
+                            contentDescription = stringResource(R.string.cd_toggle_audio),
+                            tint = if (muted) TextMuted else TextPrimary,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                    IconButton(
+                        onClick = onExitToLobby,
+                        modifier = Modifier.testTag("exit_duel_button"),
+                    ) {
+                        Icon(
+                            Icons.AutoMirrored.Filled.ExitToApp,
+                            contentDescription = stringResource(R.string.cd_exit_duel),
+                            tint = TextSecondary,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                }
+            }
+
+            // Opponent HP Bar
+            HealthBarCard(
+                label = if (config.isPractice) {
+                    "DUMMY • ${config.opponentElement.displayName.uppercase()}"
+                } else {
+                    "${config.opponentName.uppercase()} • ${config.opponentElement.displayName.uppercase()}"
+                },
+                hp = hud.opponentHp,
+                accent = if (hud.oppAvatarActive) AetherGold else config.opponentElement.primaryColor,
+                badge = when {
+                    config.isPractice -> "DOJO"
+                    hud.oppAvatarActive -> "SURGE"
+                    config.isPvp -> "PVP ${config.roomCode ?: ""}"
+                    else -> "AI"
+                },
+                status = hud.opponentStatus,
+                alignEnd = true,
+                modifier = Modifier.width(224.dp),
+            )
+        }
+
+        // Center Dynamic Action Banner (CLASH! / REFLECT! / DODGE! / DUEL!)
+        AnimatedVisibility(
+            visible = hud.bannerText != null && !hud.matchEnded,
+            enter = fadeIn() + scaleIn(initialScale = 0.85f),
+            exit = fadeOut(),
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .padding(top = 74.dp),
+        ) {
+            Surface(
+                shape = RoundedCornerShape(99.dp),
+                color = ObsidianVoid.copy(alpha = 0.72f),
+                border = BorderStroke(1.5.dp, hud.bannerAccent?.glowColor ?: AetherGold),
+            ) {
+                Text(
+                    text = hud.bannerText ?: "",
+                    style = MaterialTheme.typography.headlineMedium,
+                    color = hud.bannerAccent?.glowColor ?: AetherGold,
+                    letterSpacing = 3.sp,
+                    modifier = Modifier.padding(horizontal = 22.dp, vertical = 6.dp),
+                )
+            }
+        }
+
+        // Clean Minimal Icon-Only Edge Controls (No Bottom Hint Text)
+        if (!hud.matchEnded) {
+            Row(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .windowInsetsPadding(WindowInsets.safeDrawing)
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.Bottom,
+            ) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    IconCooldownPip(
+                        icon = Icons.Filled.Bolt,
+                        contentDescription = "Dash cooldown",
+                        readyFrac = hud.dashReadyFrac,
+                        color = config.playerElement.glowColor,
+                    )
+                    // Iron Man Dual-Hand Temporary Flight Button
+                    Surface(
+                        onClick = { sim.queueFlightToggle() },
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (hud.isFlying) config.playerElement.primaryColor.copy(alpha = 0.90f) else ObsidianVoid.copy(alpha = 0.66f),
+                        border = BorderStroke(
+                            1.5.dp,
+                            if (hud.isFlying) config.playerElement.glowColor else AetherGold.copy(alpha = 0.72f),
+                        ),
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("flight_toggle_button"),
+                    ) {
+                        Column(
+                            modifier = Modifier.fillMaxSize().padding(horizontal = 6.dp, vertical = 6.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Icon(
+                                if (hud.isFlying) Icons.Filled.FlightLand else Icons.Filled.FlightTakeoff,
+                                contentDescription = if (hud.isFlying) "Land" else "Fly",
+                                tint = if (hud.isFlying) ObsidianVoid else AetherGold,
+                                modifier = Modifier.size(22.dp),
+                            )
+                            LinearProgressIndicator(
+                                progress = { hud.flightEnergy.coerceIn(0f, 1f) },
+                                color = if (hud.isFlying) ObsidianVoid else config.playerElement.glowColor,
+                                trackColor = if (hud.isFlying) ObsidianVoid.copy(alpha = 0.25f) else BasaltSurfaceElevated,
+                                modifier = Modifier.fillMaxWidth().height(3.dp).clip(RoundedCornerShape(99.dp)),
+                            )
+                        }
+                    }
+                    // Chargeable Avatar State / Element Ultimate Button
+                    val ultReady = hud.avatarCharge >= 0.999f || hud.avatarActive
+                    Surface(
+                        onClick = { if (hud.avatarCharge >= 0.999f) sim.queueAvatarState() },
+                        shape = RoundedCornerShape(12.dp),
+                        color = when {
+                            hud.avatarActive -> AetherGold
+                            ultReady -> AetherGold.copy(alpha = 0.90f)
+                            else -> ObsidianVoid.copy(alpha = 0.66f)
+                        },
+                        border = BorderStroke(1.5.dp, if (ultReady) Color.White.copy(alpha = 0.92f) else StoneBorder),
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("avatar_state_button"),
+                    ) {
+                        Column(
+                            modifier = Modifier.fillMaxSize().padding(horizontal = 6.dp, vertical = 6.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Icon(
+                                Icons.Filled.AutoAwesome,
+                                contentDescription = if (hud.avatarActive) {
+                                    "Avatar state active"
+                                } else if (ultReady) {
+                                    "Activate Avatar state"
+                                } else {
+                                    "Avatar state charging ${(hud.avatarCharge * 100).toInt()} percent"
+                                },
+                                tint = if (ultReady) ObsidianVoid else AetherGold,
+                                modifier = Modifier.size(22.dp),
+                            )
+                            LinearProgressIndicator(
+                                progress = { if (hud.avatarActive) 1f else hud.avatarCharge.coerceIn(0f, 1f) },
+                                color = if (ultReady) ObsidianVoid else AetherGold,
+                                trackColor = if (ultReady) ObsidianVoid.copy(alpha = 0.25f) else BasaltSurfaceElevated,
+                                modifier = Modifier.fillMaxWidth().height(3.dp).clip(RoundedCornerShape(99.dp)),
+                            )
+                        }
+                    }
+                }
+
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    IconCooldownPip(
+                        icon = Icons.Filled.Shield,
+                        contentDescription = "Wall cooldown",
+                        readyFrac = hud.wallReadyFrac,
+                        color = config.playerElement.primaryColor,
+                    )
+                    IconCooldownPip(
+                        icon = Icons.Filled.FlashOn,
+                        contentDescription = "Slam cooldown",
+                        readyFrac = hud.slamReadyFrac,
+                        color = AetherGold,
+                    )
+                }
+            }
+        }
+
+        // Victory / Defeat Match Summary Overlay
+        AnimatedVisibility(
+            visible = hud.matchEnded,
+            enter = fadeIn() + scaleIn(initialScale = 0.92f),
+            modifier = Modifier.align(Alignment.Center),
+        ) {
+            Surface(
+                shape = RoundedCornerShape(24.dp),
+                color = BasaltSurface.copy(alpha = 0.94f),
+                border = BorderStroke(2.dp, if (hud.playerWon) AetherGold else HealthDanger),
+                modifier = Modifier.width(380.dp),
+            ) {
+                Column(
+                    modifier = Modifier.padding(24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Text(
+                        text = if (hud.playerWon) "VICTORY" else "DEFEAT",
+                        style = MaterialTheme.typography.displayMedium,
+                        color = if (hud.playerWon) AetherGold else HealthDanger,
+                        letterSpacing = 3.sp,
+                    )
+                    Text(
+                        text = "+${hud.xpEarned} ${config.playerElement.displayName} XP earned",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = config.playerElement.glowColor,
+                        fontWeight = FontWeight.Bold,
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceEvenly,
+                    ) {
+                        StatBadge("CLASHES", "${hud.clashCount}")
+                        StatBadge("COMBOS", "${hud.comboCount}")
+                        StatBadge("REFLECTS", "${hud.reflectCount}")
+                        StatBadge("TIME", formatTimer(hud.matchTimeSec))
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        OutlinedButton(
+                            onClick = onExitToLobby,
+                            border = BorderStroke(1.dp, StoneBorder),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.weight(1f).height(48.dp).testTag("result_lobby_button"),
+                        ) {
+                            Text("Lobby", color = TextPrimary)
+                        }
+                        Button(
+                            onClick = onRematch,
+                            colors = ButtonDefaults.buttonColors(containerColor = AetherGold, contentColor = ObsidianVoid),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.weight(1f).height(48.dp).testTag("result_rematch_button"),
+                        ) {
+                            Icon(Icons.Filled.Replay, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(if (config.isPvp) "Done" else "Rematch", fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun HealthBarCard(
+    label: String,
+    hp: Int,
+    accent: Color,
+    badge: String?,
+    status: ElementStatus,
+    alignEnd: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val frac = (hp / 100f).coerceIn(0f, 1f)
+    val barColor = when {
+        hp > 55 -> HealthGood
+        hp > 25 -> HealthWarn
+        else -> HealthDanger
+    }
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = BasaltSurface.copy(alpha = 0.72f),
+        border = BorderStroke(1.dp, accent.copy(alpha = 0.55f)),
+        modifier = modifier,
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+            horizontalAlignment = if (alignEnd) Alignment.End else Alignment.Start,
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(label, style = MaterialTheme.typography.labelSmall, color = TextPrimary, maxLines = 1)
+                Text("$hp", style = MaterialTheme.typography.labelLarge, color = barColor, fontWeight = FontWeight.Bold)
+            }
+            LinearProgressIndicator(
+                progress = { frac },
+                color = barColor,
+                trackColor = BasaltSurfaceElevated,
+                modifier = Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(99.dp)),
+            )
+            if (badge != null || status != ElementStatus.NONE) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    if (badge != null) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            if (badge == "DEFLECT") {
+                                Icon(Icons.Filled.Shield, contentDescription = null, tint = AetherGold, modifier = Modifier.size(12.dp))
+                            }
+                            Text(badge, style = MaterialTheme.typography.labelSmall, color = AetherGold)
+                        }
+                    }
+                    if (status != ElementStatus.NONE) {
+                        val sCol = Color(status.r, status.g, status.b)
+                        Surface(
+                            shape = RoundedCornerShape(4.dp),
+                            color = sCol.copy(alpha = 0.22f),
+                            border = BorderStroke(1.dp, sCol.copy(alpha = 0.85f)),
+                        ) {
+                            Text(
+                                text = status.label,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = sCol,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun IconCooldownPip(
+    icon: ImageVector,
+    contentDescription: String,
+    readyFrac: Float,
+    color: Color,
+) {
+    val clamped = readyFrac.coerceIn(0f, 1f)
+    val ready = clamped >= 0.99f
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = ObsidianVoid.copy(alpha = 0.66f),
+        border = BorderStroke(1.2.dp, if (ready) color else StoneBorder),
+        modifier = Modifier.size(48.dp),
+    ) {
+        Column(
+            modifier = Modifier.fillMaxSize().padding(horizontal = 6.dp, vertical = 6.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = contentDescription,
+                tint = if (ready) color else TextMuted,
+                modifier = Modifier.size(22.dp),
+            )
+            LinearProgressIndicator(
+                progress = { clamped },
+                color = if (ready) color else TextMuted,
+                trackColor = BasaltSurfaceElevated,
+                modifier = Modifier.fillMaxWidth().height(3.dp).clip(RoundedCornerShape(99.dp)),
+            )
+        }
+    }
+}
+
+@Composable
+private fun StatBadge(label: String, value: String) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(value, style = MaterialTheme.typography.titleLarge, color = TextPrimary, fontWeight = FontWeight.Bold)
+        Text(label, style = MaterialTheme.typography.labelSmall, color = TextMuted)
+    }
+}
+
+private fun formatTimer(sec: Float): String {
+    val total = sec.toInt().coerceAtLeast(0)
+    val m = total / 60
+    val s = total % 60
+    return "%d:%02d".format(m, s)
+}

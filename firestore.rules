@@ -1,0 +1,264 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidRoomCode(code) {
+      return code is string && code.size() == 6 && code.matches('^[A-Z0-9]{6}$');
+    }
+
+    function isValidElement(el) {
+      return el in ['FIRE', 'EARTH', 'WATER', 'AIR'];
+    }
+
+    function isValidStance(stance) {
+      return stance in ['IDLE', 'CAST', 'SWEEP', 'WALL', 'SHOCKWAVE', 'DEFLECT', 'DASH', 'FLY'];
+    }
+
+    function isValidActionType(action) {
+      return action in ['NONE', 'BOLT', 'SWEEP', 'WALL', 'SHOCKWAVE', 'REFLECT'];
+    }
+
+    function isValidTimestamp(ts) {
+      return ts is timestamp && ts <= request.time;
+    }
+
+    function isValidBender(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 40 &&
+             isValidElement(data.favoriteElement) &&
+             data.fireXp is int && data.fireXp >= 0 && data.fireXp <= 10000000 &&
+             data.earthXp is int && data.earthXp >= 0 && data.earthXp <= 10000000 &&
+             data.waterXp is int && data.waterXp >= 0 && data.waterXp <= 10000000 &&
+             data.airXp is int && data.airXp >= 0 && data.airXp <= 10000000 &&
+             data.totalXp is int && data.totalXp >= 0 && data.totalXp <= 40000000 &&
+             data.wins is int && data.wins >= 0 && data.wins <= 1000000 &&
+             data.losses is int && data.losses >= 0 && data.losses <= 1000000 &&
+             data.publicProfile is bool &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidRoom(data) {
+      return isValidRoomCode(data.roomCode) &&
+             data.hostUid is string && data.hostUid.size() >= 1 && data.hostUid.size() <= 128 &&
+             data.hostName is string && data.hostName.size() >= 1 && data.hostName.size() <= 40 &&
+             isValidElement(data.hostElement) &&
+             (!('guestUid' in data) || (data.guestUid is string && data.guestUid.size() >= 1 && data.guestUid.size() <= 128)) &&
+             (!('guestName' in data) || (data.guestName is string && data.guestName.size() >= 1 && data.guestName.size() <= 40)) &&
+             (!('guestElement' in data) || isValidElement(data.guestElement)) &&
+             (!('winnerUid' in data) || (data.winnerUid is string && data.winnerUid.size() >= 1 && data.winnerUid.size() <= 128)) &&
+             data.status in ['WAITING', 'ACTIVE', 'FINISHED'] &&
+             data.memberUids is list && data.memberUids.size() >= 1 && data.memberUids.size() <= 2 &&
+             (data.memberUids.size() == 0 || data.memberUids[0] is string) &&
+             data.hostHp is int && data.hostHp >= 0 && data.hostHp <= 100 &&
+             data.guestHp is int && data.guestHp >= 0 && data.guestHp <= 100 &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidDuelState(data) {
+      return data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 &&
+             isValidRoomCode(data.roomCode) &&
+             data.memberUids is list && data.memberUids.size() >= 1 && data.memberUids.size() <= 2 &&
+             (data.memberUids.size() == 0 || data.memberUids[0] is string) &&
+             data.x is number && data.x >= -25 && data.x <= 25 &&
+             data.y is number && data.y >= -5 && data.y <= 15 &&
+             data.z is number && data.z >= -25 && data.z <= 25 &&
+             data.yaw is number && data.yaw >= -100 && data.yaw <= 100 &&
+             data.hp is int && data.hp >= 0 && data.hp <= 100 &&
+             isValidElement(data.element) &&
+             isValidStance(data.stance) &&
+             data.actionSeq is int && data.actionSeq >= 0 && data.actionSeq <= 10000000 &&
+             isValidActionType(data.actionType) &&
+             data.actionAimX is number && data.actionAimX >= -2 && data.actionAimX <= 2 &&
+             data.actionAimY is number && data.actionAimY >= -2 && data.actionAimY <= 2 &&
+             data.actionAimZ is number && data.actionAimZ >= -2 && data.actionAimZ <= 2 &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    // Public non-PII bender profiles and global leaderboard
+    match /benders/{userId} {
+      allow get: if isSignedIn() && isValidId(userId);
+      allow list: if isSignedIn() && resource.data.publicProfile == true;
+
+      allow create: if isSignedIn() &&
+                       isValidId(userId) &&
+                       request.auth.uid == userId &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().keys().hasAll([
+                         'userId', 'displayName', 'favoriteElement',
+                         'fireXp', 'earthXp', 'waterXp', 'airXp', 'totalXp',
+                         'wins', 'losses', 'publicProfile', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'displayName', 'favoriteElement',
+                         'fireXp', 'earthXp', 'waterXp', 'airXp', 'totalXp',
+                         'wins', 'losses', 'publicProfile', 'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidBender(incoming()) &&
+                       incoming().fireXp == 0 &&
+                       incoming().earthXp == 0 &&
+                       incoming().waterXp == 0 &&
+                       incoming().airXp == 0 &&
+                       incoming().totalXp == 0 &&
+                       incoming().wins == 0 &&
+                       incoming().losses == 0;
+
+      allow update: if isSignedIn() &&
+                       isValidId(userId) &&
+                       request.auth.uid == userId &&
+                       isValidBender(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'displayName', 'favoriteElement',
+                         'fireXp', 'earthXp', 'waterXp', 'airXp', 'totalXp',
+                         'wins', 'losses', 'publicProfile', 'updatedAt'
+                       ]);
+
+      allow delete: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+    }
+
+    // 1v1 PvP room code lobbies
+    match /rooms/{roomCode} {
+      allow get: if isSignedIn() && isValidRoomCode(roomCode);
+      allow list: if isSignedIn() && request.auth.uid in resource.data.memberUids;
+
+      allow create: if isSignedIn() &&
+                       isValidRoomCode(roomCode) &&
+                       incoming().roomCode == roomCode &&
+                       incoming().hostUid == request.auth.uid &&
+                       incoming().status == 'WAITING' &&
+                       incoming().memberUids.size() == 1 &&
+                       incoming().memberUids[0] == request.auth.uid &&
+                       incoming().hostHp == 100 &&
+                       incoming().guestHp == 100 &&
+                       incoming().keys().hasAll([
+                         'roomCode', 'hostUid', 'hostName', 'hostElement',
+                         'status', 'memberUids', 'hostHp', 'guestHp', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'roomCode', 'hostUid', 'hostName', 'hostElement',
+                         'status', 'memberUids', 'hostHp', 'guestHp', 'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidRoom(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidRoomCode(roomCode) &&
+                       isValidRoom(incoming()) &&
+                       existing().status != 'FINISHED' &&
+                       incoming().roomCode == existing().roomCode &&
+                       incoming().hostUid == existing().hostUid &&
+                       incoming().createdAt == existing().createdAt && (
+                         // Action: Guest joins a waiting room
+                         (existing().status == 'WAITING' &&
+                          !('guestUid' in existing()) &&
+                          request.auth.uid != existing().hostUid &&
+                          incoming().status == 'ACTIVE' &&
+                          incoming().guestUid == request.auth.uid &&
+                          incoming().memberUids.size() == 2 &&
+                          incoming().memberUids[0] == existing().hostUid &&
+                          incoming().memberUids[1] == request.auth.uid &&
+                          incoming().diff(existing()).affectedKeys().hasOnly([
+                            'guestUid', 'guestName', 'guestElement', 'status', 'memberUids', 'updatedAt'
+                          ])) ||
+                         // Action: Participant updates HP during active match
+                         (existing().status == 'ACTIVE' &&
+                          request.auth.uid in existing().memberUids &&
+                          incoming().status == 'ACTIVE' &&
+                          incoming().memberUids == existing().memberUids &&
+                          incoming().diff(existing()).affectedKeys().hasOnly([
+                            'hostHp', 'guestHp', 'updatedAt'
+                          ])) ||
+                         // Action: Participant finishes active match (terminal lock)
+                         (existing().status == 'ACTIVE' &&
+                          request.auth.uid in existing().memberUids &&
+                          incoming().status == 'FINISHED' &&
+                          incoming().memberUids == existing().memberUids &&
+                          incoming().winnerUid in existing().memberUids &&
+                          incoming().diff(existing()).affectedKeys().hasOnly([
+                            'status', 'winnerUid', 'hostHp', 'guestHp', 'updatedAt'
+                          ])) ||
+                         // Action: Host cancels waiting room (marks FINISHED)
+                         (existing().status == 'WAITING' &&
+                          request.auth.uid == existing().hostUid &&
+                          incoming().status == 'FINISHED' &&
+                          incoming().memberUids == existing().memberUids &&
+                          incoming().diff(existing()).affectedKeys().hasOnly([
+                            'status', 'updatedAt'
+                          ]))
+                       );
+
+      allow delete: if isSignedIn() && isValidRoomCode(roomCode) && existing().hostUid == request.auth.uid;
+
+      // High-frequency real-time duel state sync subcollection (denormalized memberUids)
+      match /states/{playerUid} {
+        allow get: if isSignedIn() &&
+                      isValidRoomCode(roomCode) &&
+                      isValidId(playerUid) &&
+                      request.auth.uid in existing().memberUids;
+
+        allow list: if isSignedIn() && request.auth.uid in resource.data.memberUids;
+
+        allow create: if isSignedIn() &&
+                         isValidRoomCode(roomCode) &&
+                         isValidId(playerUid) &&
+                         request.auth.uid == playerUid &&
+                         incoming().uid == request.auth.uid &&
+                         incoming().roomCode == roomCode &&
+                         incoming().keys().hasAll([
+                           'uid', 'roomCode', 'memberUids', 'x', 'y', 'z', 'yaw',
+                           'hp', 'element', 'stance', 'actionSeq', 'actionType',
+                           'actionAimX', 'actionAimY', 'actionAimZ', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'uid', 'roomCode', 'memberUids', 'x', 'y', 'z', 'yaw',
+                           'hp', 'element', 'stance', 'actionSeq', 'actionType',
+                           'actionAimX', 'actionAimY', 'actionAimZ', 'updatedAt'
+                         ]) &&
+                         isValidDuelState(incoming()) &&
+                         exists(/databases/$(database)/documents/rooms/$(roomCode)) &&
+                         request.auth.uid in get(/databases/$(database)/documents/rooms/$(roomCode)).data.memberUids &&
+                         incoming().memberUids == get(/databases/$(database)/documents/rooms/$(roomCode)).data.memberUids;
+
+        allow update: if isSignedIn() &&
+                         isValidRoomCode(roomCode) &&
+                         isValidId(playerUid) &&
+                         request.auth.uid == playerUid &&
+                         isValidDuelState(incoming()) &&
+                         request.auth.uid in existing().memberUids &&
+                         incoming().uid == existing().uid &&
+                         incoming().roomCode == existing().roomCode &&
+                         incoming().memberUids == existing().memberUids &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'x', 'y', 'z', 'yaw', 'hp', 'element', 'stance',
+                           'actionSeq', 'actionType', 'actionAimX', 'actionAimY',
+                           'actionAimZ', 'updatedAt'
+                         ]);
+
+        allow delete: if isSignedIn() && isValidRoomCode(roomCode) && isValidId(playerUid) && request.auth.uid == playerUid;
+      }
+    }
+  }
+}
