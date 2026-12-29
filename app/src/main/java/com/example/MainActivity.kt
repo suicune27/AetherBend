@@ -42,6 +42,7 @@ import com.example.ui.WardrobeDialog
 import com.example.ui.decodeTestInvite
 import com.example.ui.theme.AetherbendTheme
 import com.google.firebase.Firebase
+import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestore
@@ -65,16 +66,24 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 private fun AppContent() {
-    var currentUser by remember { mutableStateOf(Firebase.auth.currentUser) }
+    val context = LocalContext.current
+    val hasFirebase = remember(context) { FirebaseApp.getApps(context).isNotEmpty() }
+    var currentUser by remember {
+        mutableStateOf(if (hasFirebase) Firebase.auth.currentUser else null)
+    }
     var isTestSession by remember { mutableStateOf(false) }
 
-    DisposableEffect(Unit) {
-        val listener = FirebaseAuth.AuthStateListener { auth ->
-            currentUser = auth.currentUser
-            if (auth.currentUser != null) isTestSession = false
+    DisposableEffect(hasFirebase) {
+        if (!hasFirebase) {
+            onDispose {}
+        } else {
+            val listener = FirebaseAuth.AuthStateListener { auth ->
+                currentUser = auth.currentUser
+                if (auth.currentUser != null) isTestSession = false
+            }
+            Firebase.auth.addAuthStateListener(listener)
+            onDispose { Firebase.auth.removeAuthStateListener(listener) }
         }
-        Firebase.auth.addAuthStateListener(listener)
-        onDispose { Firebase.auth.removeAuthStateListener(listener) }
     }
 
     val user = currentUser
@@ -96,7 +105,7 @@ private fun AppContent() {
             AuthScreen(
                 onAuthSuccess = {
                     isTestSession = false
-                    currentUser = Firebase.auth.currentUser
+                    currentUser = if (hasFirebase) Firebase.auth.currentUser else null
                 },
                 onTestLogin = { isTestSession = true },
             )

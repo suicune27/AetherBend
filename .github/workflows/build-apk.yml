@@ -60,6 +60,17 @@ jobs:
         with:
           gradle-version: "9.3.1"
 
+      - name: Restore optional google-services.json
+        env:
+          GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}
+        run: |
+          if [ -n "$GOOGLE_SERVICES_JSON_BASE64" ]; then
+            printf '%s' "$GOOGLE_SERVICES_JSON_BASE64" | tr -d '[:space:]' | base64 -d > app/google-services.json
+            echo "Restored app/google-services.json from secret"
+          elif [ ! -f app/google-services.json ]; then
+            echo "Note: app/google-services.json not found; building without Firebase Google Sign-In config (Test Login works offline)."
+          fi
+
       - name: Prepare debug keystore
         if: (inputs.build_type || 'debug') == 'debug'
         run: |
