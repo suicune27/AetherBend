@@ -12,15 +12,17 @@ import java.util.concurrent.Executors
 import kotlin.math.PI
 import kotlin.math.exp
 import kotlin.math.sin
+import kotlin.math.tanh
 import kotlin.random.Random
 
 /**
- * Procedural PCM elemental sound engine + Android haptic feedback controller.
- * Zero external audio assets needed; runs synthesis on a background single-thread executor.
+ * Upgraded procedural PCM elemental SFX + haptics engine (pure combat SFX, zero background music).
+ * Synthesizes distinct layered Fire crackle, Earth seismic crunch, Water splash chime,
+ * Air whistling gale, reaction slams, and taiko-like Avatar State gong strikes off the UI thread.
  */
 class SoundAndHaptics(context: Context) {
     private val appContext = context.applicationContext
-    private val executor = Executors.newSingleThreadExecutor()
+    private val executor = Executors.newFixedThreadPool(2)
     private val sampleRate = 22050
 
     @Volatile
@@ -38,88 +40,181 @@ class SoundAndHaptics(context: Context) {
     }
 
     fun playCast(element: ElementType) {
-        vibrate(22L, 90)
+        vibrate(24L, 105)
         if (muted) return
-        val baseFreq = when (element) {
-            ElementType.FIRE -> 320f
-            ElementType.EARTH -> 130f
-            ElementType.WATER -> 420f
-            ElementType.AIR -> 660f
+        when (element) {
+            ElementType.FIRE -> playElementalLayer(
+                startFreq = 390f, endFreq = 120f, subFreq = 95f,
+                durationSec = 0.18f, noiseMix = 0.42f, crackle = 0.35f, shimmer = 0f, gain = 0.44f
+            )
+            ElementType.EARTH -> playElementalLayer(
+                startFreq = 150f, endFreq = 52f, subFreq = 62f,
+                durationSec = 0.22f, noiseMix = 0.50f, crackle = 0.25f, shimmer = 0f, gain = 0.52f
+            )
+            ElementType.WATER -> playElementalLayer(
+                startFreq = 520f, endFreq = 260f, subFreq = 180f,
+                durationSec = 0.20f, noiseMix = 0.32f, crackle = 0f, shimmer = 0.45f, gain = 0.40f
+            )
+            ElementType.AIR -> playElementalLayer(
+                startFreq = 980f, endFreq = 340f, subFreq = 0f,
+                durationSec = 0.17f, noiseMix = 0.62f, crackle = 0f, shimmer = 0.22f, gain = 0.34f
+            )
         }
-        playToneBurst(baseFreq, baseFreq * 0.45f, 0.14f, noiseMix = 0.25f, gain = 0.30f)
     }
 
     fun playSweep(element: ElementType) {
-        vibrate(32L, 120)
+        vibrate(38L, 145)
         if (muted) return
-        val f0 = when (element) {
-            ElementType.FIRE -> 240f
-            ElementType.EARTH -> 95f
-            ElementType.WATER -> 340f
-            ElementType.AIR -> 540f
+        when (element) {
+            ElementType.FIRE -> playElementalLayer(
+                startFreq = 190f, endFreq = 540f, subFreq = 88f,
+                durationSec = 0.28f, noiseMix = 0.52f, crackle = 0.48f, shimmer = 0.12f, gain = 0.50f
+            )
+            ElementType.EARTH -> playElementalLayer(
+                startFreq = 75f, endFreq = 165f, subFreq = 54f,
+                durationSec = 0.32f, noiseMix = 0.58f, crackle = 0.32f, shimmer = 0f, gain = 0.56f
+            )
+            ElementType.WATER -> playElementalLayer(
+                startFreq = 280f, endFreq = 760f, subFreq = 140f,
+                durationSec = 0.28f, noiseMix = 0.42f, crackle = 0f, shimmer = 0.55f, gain = 0.45f
+            )
+            ElementType.AIR -> playElementalLayer(
+                startFreq = 460f, endFreq = 1280f, subFreq = 0f,
+                durationSec = 0.26f, noiseMix = 0.68f, crackle = 0f, shimmer = 0.30f, gain = 0.42f
+            )
         }
-        playToneBurst(f0, f0 * 1.9f, 0.24f, noiseMix = 0.40f, gain = 0.34f)
     }
 
     fun playWallRaise() {
-        vibrate(55L, 150)
+        vibrate(68L, 185)
         if (muted) return
-        playToneBurst(85f, 165f, 0.30f, noiseMix = 0.35f, gain = 0.42f)
+        playElementalLayer(
+            startFreq = 68f, endFreq = 185f, subFreq = 48f,
+            durationSec = 0.36f, noiseMix = 0.46f, crackle = 0.22f, shimmer = 0.15f, gain = 0.58f
+        )
     }
 
     fun playShockwave() {
-        vibrate(75L, 210)
+        vibrate(90L, 235)
         if (muted) return
-        playToneBurst(150f, 48f, 0.36f, noiseMix = 0.45f, gain = 0.48f)
+        playElementalLayer(
+            startFreq = 175f, endFreq = 38f, subFreq = 44f,
+            durationSec = 0.44f, noiseMix = 0.52f, crackle = 0.30f, shimmer = 0.10f, gain = 0.65f
+        )
     }
 
     fun playHit(heavy: Boolean = false) {
-        vibrate(if (heavy) 65L else 38L, if (heavy) 210 else 145)
+        vibrate(if (heavy) 72L else 42L, if (heavy) 225 else 160)
         if (muted) return
-        playToneBurst(if (heavy) 160f else 220f, 65f, 0.18f, noiseMix = 0.35f, gain = 0.44f)
+        playElementalLayer(
+            startFreq = if (heavy) 210f else 260f,
+            endFreq = if (heavy) 48f else 72f,
+            subFreq = if (heavy) 52f else 78f,
+            durationSec = if (heavy) 0.25f else 0.17f,
+            noiseMix = if (heavy) 0.48f else 0.36f,
+            crackle = if (heavy) 0.32f else 0.12f,
+            shimmer = 0f,
+            gain = if (heavy) 0.62f else 0.48f,
+        )
     }
 
     fun playClash() {
-        vibrate(90L, 240)
+        vibrate(105L, 250)
         if (muted) return
-        playChordBurst(floatArrayOf(260f, 390f, 520f), 0.34f, noiseMix = 0.32f, gain = 0.45f)
+        playChordBurst(
+            freqs = floatArrayOf(110f, 220f, 330f, 660f, 990f),
+            durationSec = 0.42f,
+            noiseMix = 0.38f,
+            subPunch = 0.55f,
+            gain = 0.62f,
+        )
     }
 
     fun playReflect() {
-        vibrate(60L, 220)
+        vibrate(68L, 230)
         if (muted) return
-        playChordBurst(floatArrayOf(587f, 880f, 1175f), 0.28f, noiseMix = 0.08f, gain = 0.42f)
+        playChordBurst(
+            freqs = floatArrayOf(587.33f, 880f, 1174.66f, 1760f),
+            durationSec = 0.32f,
+            noiseMix = 0.08f,
+            subPunch = 0.18f,
+            gain = 0.52f,
+        )
     }
 
     fun playDash() {
-        vibrate(25L, 95)
+        vibrate(28L, 110)
         if (muted) return
-        playToneBurst(720f, 220f, 0.14f, noiseMix = 0.65f, gain = 0.22f)
+        playElementalLayer(
+            startFreq = 860f, endFreq = 210f, subFreq = 0f,
+            durationSec = 0.16f, noiseMix = 0.72f, crackle = 0f, shimmer = 0f, gain = 0.30f
+        )
     }
 
     fun playFlightIgnite() {
-        vibrate(45L, 140)
+        vibrate(55L, 165)
         if (muted) return
-        playToneBurst(160f, 520f, 0.34f, noiseMix = 0.58f, gain = 0.30f)
+        playElementalLayer(
+            startFreq = 140f, endFreq = 620f, subFreq = 65f,
+            durationSec = 0.38f, noiseMix = 0.60f, crackle = 0.25f, shimmer = 0.15f, gain = 0.46f
+        )
     }
 
     fun playCombo() {
-        vibrate(80L, 235)
+        vibrate(95L, 250)
         if (muted) return
-        playChordBurst(floatArrayOf(330f, 495f, 660f, 880f), 0.32f, noiseMix = 0.20f, gain = 0.46f)
+        // Crisp elemental reaction slash + taiko sub-impact!
+        playChordBurst(
+            freqs = floatArrayOf(98f, 293.66f, 440f, 659.25f, 880f),
+            durationSec = 0.46f,
+            noiseMix = 0.28f,
+            subPunch = 0.62f,
+            gain = 0.64f,
+        )
+    }
+
+    fun playReaction(reaction: ElementReaction) {
+        vibrate(115L, 255)
+        if (muted) return
+        val freqs = when (reaction) {
+            ElementReaction.STEAM -> floatArrayOf(120f, 520f, 780f, 1320f)
+            ElementReaction.MAGMA -> floatArrayOf(65f, 130f, 195f, 390f)
+            ElementReaction.SHATTER -> floatArrayOf(180f, 740f, 1109f, 1661f)
+            ElementReaction.INFERNO -> floatArrayOf(82f, 246f, 392f, 622f)
+            ElementReaction.TEMPEST -> floatArrayOf(110f, 440f, 659f, 987f)
+            ElementReaction.DUSTDEVIL -> floatArrayOf(73f, 220f, 329f, 587f)
+        }
+        playChordBurst(
+            freqs = freqs,
+            durationSec = 0.50f,
+            noiseMix = if (reaction == ElementReaction.STEAM || reaction == ElementReaction.TEMPEST) 0.44f else 0.30f,
+            subPunch = 0.68f,
+            gain = 0.66f,
+        )
     }
 
     fun playAvatarState() {
-        vibrate(140L, 255)
+        vibrate(160L, 255)
         if (muted) return
-        playChordBurst(floatArrayOf(196f, 293.66f, 392f, 587.33f, 784f), 0.62f, noiseMix = 0.14f, gain = 0.50f)
+        // Massive deep taiko gong strike + pentatonic anime power chord!
+        playChordBurst(
+            freqs = floatArrayOf(73.42f, 146.83f, 220f, 293.66f, 329.63f, 440f, 587.33f),
+            durationSec = 0.78f,
+            noiseMix = 0.16f,
+            subPunch = 0.85f,
+            gain = 0.68f,
+        )
     }
 
     fun playMatchEnd(won: Boolean) {
-        vibrate(if (won) 120L else 95L, if (won) 200 else 160)
+        vibrate(if (won) 130L else 100L, if (won) 215 else 170)
         if (muted) return
-        val freqs = if (won) floatArrayOf(392f, 493.88f, 587.33f, 784f) else floatArrayOf(261.6f, 233f, 196f)
-        playChordBurst(freqs, 0.55f, noiseMix = 0.03f, gain = 0.38f)
+        val freqs = if (won) {
+            floatArrayOf(196f, 293.66f, 392f, 493.88f, 587.33f, 784f)
+        } else {
+            floatArrayOf(130.8f, 196f, 233.1f, 261.6f)
+        }
+        playChordBurst(freqs, 0.68f, noiseMix = 0.05f, subPunch = 0.40f, gain = 0.50f)
     }
 
     private fun vibrate(ms: Long, amplitude: Int) {
@@ -137,11 +232,14 @@ class SoundAndHaptics(context: Context) {
         }
     }
 
-    private fun playToneBurst(
+    private fun playElementalLayer(
         startFreq: Float,
         endFreq: Float,
+        subFreq: Float,
         durationSec: Float,
         noiseMix: Float,
+        crackle: Float,
+        shimmer: Float,
         gain: Float,
     ) {
         executor.execute {
@@ -149,15 +247,37 @@ class SoundAndHaptics(context: Context) {
                 val samples = (sampleRate * durationSec).toInt().coerceAtLeast(1)
                 val pcm = ShortArray(samples)
                 var phase = 0.0
+                var subPhase = 0.0
+                var shimPhase = 0.0
+                var lpNoise = 0f
                 for (i in 0 until samples) {
                     val t = i.toFloat() / samples
-                    val env = exp(-t * 5.2f) * (1f - exp(-t * 45f))
+                    val env = exp(-t * 4.6f) * (1f - exp(-t * 60f))
                     val freq = startFreq + (endFreq - startFreq) * t
                     phase += (2.0 * PI * freq) / sampleRate
                     val tone = sin(phase).toFloat()
-                    val noise = (Random.nextFloat() * 2f - 1f)
-                    val value = (tone * (1f - noiseMix) + noise * noiseMix) * env * gain
-                    pcm[i] = (value.coerceIn(-1f, 1f) * Short.MAX_VALUE).toInt().toShort()
+
+                    var sub = 0f
+                    if (subFreq > 0f) {
+                        val sFreq = subFreq * (1f - t * 0.35f)
+                        subPhase += (2.0 * PI * sFreq) / sampleRate
+                        sub = sin(subPhase).toFloat() * exp(-t * 6.5f) * 0.55f
+                    }
+
+                    var shim = 0f
+                    if (shimmer > 0f) {
+                        shimPhase += (2.0 * PI * (freq * 2.51f + sin(t * 28f) * 45f)) / sampleRate
+                        shim = sin(shimPhase).toFloat() * shimmer * exp(-t * 5.5f)
+                    }
+
+                    val rawNoise = Random.nextFloat() * 2f - 1f
+                    // Mild low-pass smoothing so wind/water sound lush instead of harsh static
+                    lpNoise = lpNoise * 0.62f + rawNoise * 0.38f
+                    val crack = if (crackle > 0f && Random.nextFloat() < 0.012f) rawNoise * crackle * 1.9f else 0f
+
+                    val mix = (tone * (1f - noiseMix) + lpNoise * noiseMix + sub + shim + crack) * env * gain
+                    val sat = tanh(mix.toDouble()).toFloat()
+                    pcm[i] = (sat.coerceIn(-1f, 1f) * Short.MAX_VALUE).toInt().toShort()
                 }
                 writePcm(pcm)
             } catch (_: Exception) {
@@ -170,6 +290,7 @@ class SoundAndHaptics(context: Context) {
         freqs: FloatArray,
         durationSec: Float,
         noiseMix: Float,
+        subPunch: Float,
         gain: Float,
     ) {
         executor.execute {
@@ -177,18 +298,27 @@ class SoundAndHaptics(context: Context) {
                 val samples = (sampleRate * durationSec).toInt().coerceAtLeast(1)
                 val pcm = ShortArray(samples)
                 val phases = DoubleArray(freqs.size)
+                var subPhase = 0.0
                 val invCount = 1f / freqs.size.coerceAtLeast(1)
+                var lpNoise = 0f
                 for (i in 0 until samples) {
                     val t = i.toFloat() / samples
-                    val env = exp(-t * 3.8f) * (1f - exp(-t * 50f))
+                    val env = exp(-t * 3.4f) * (1f - exp(-t * 72f))
                     var sum = 0f
                     for (k in freqs.indices) {
                         phases[k] += (2.0 * PI * freqs[k]) / sampleRate
                         sum += sin(phases[k]).toFloat()
                     }
-                    val noise = (Random.nextFloat() * 2f - 1f)
-                    val value = ((sum * invCount) * (1f - noiseMix) + noise * noiseMix) * env * gain
-                    pcm[i] = (value.coerceIn(-1f, 1f) * Short.MAX_VALUE).toInt().toShort()
+                    // Taiko/gong transient sub-punch at strike onset
+                    val subFreq = 115f * exp(-t * 5.5f) + 42f
+                    subPhase += (2.0 * PI * subFreq) / sampleRate
+                    val punch = sin(subPhase).toFloat() * exp(-t * 9.5f) * subPunch
+
+                    val rawNoise = Random.nextFloat() * 2f - 1f
+                    lpNoise = lpNoise * 0.55f + rawNoise * 0.45f
+                    val mix = ((sum * invCount) * (1f - noiseMix) + lpNoise * noiseMix + punch) * env * gain
+                    val sat = tanh(mix.toDouble()).toFloat()
+                    pcm[i] = (sat.coerceIn(-1f, 1f) * Short.MAX_VALUE).toInt().toShort()
                 }
                 writePcm(pcm)
             } catch (_: Exception) {

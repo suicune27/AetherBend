@@ -24,6 +24,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.Air
 import androidx.compose.material.icons.filled.Bolt
+import androidx.compose.material.icons.filled.Checkroom
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.EmojiEvents
 import androidx.compose.material.icons.filled.GpsFixed
@@ -93,6 +94,7 @@ fun LobbyScreen(
     onJoinRoom: (String) -> Unit,
     onOpenLeaderboard: () -> Unit,
     onOpenEditName: () -> Unit,
+    onOpenWardrobe: () -> Unit,
     onSignOut: () -> Unit,
     onDismissMessage: () -> Unit,
     isTestMode: Boolean = false,
@@ -233,6 +235,7 @@ fun LobbyScreen(
                     profileState = profileState,
                     isTestMode = isTestMode,
                     onEditName = onOpenEditName,
+                    onOpenWardrobe = onOpenWardrobe,
                     modifier = Modifier
                         .weight(0.95f)
                         .fillMaxHeight(),
@@ -471,6 +474,7 @@ private fun ProfileRail(
     profileState: UiState<BenderProfile>,
     isTestMode: Boolean,
     onEditName: () -> Unit,
+    onOpenWardrobe: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Surface(
@@ -537,18 +541,56 @@ private fun ProfileRail(
                             }
                         }
 
-                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            Text("${p.wins}W", color = Color(0xFF34D399), style = MaterialTheme.typography.labelLarge)
-                            Text("${p.losses}L", color = Color(0xFFFB7185), style = MaterialTheme.typography.labelLarge)
-                            Text("${p.totalXp} XP", color = AetherGold, style = MaterialTheme.typography.labelLarge)
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(6.dp),
+                                color = AetherGold.copy(alpha = 0.16f),
+                                border = BorderStroke(1.dp, AetherGold.copy(alpha = 0.50f)),
+                            ) {
+                                Text(
+                                    text = com.example.game.BenderTitle.fromRaw(p.activeTitle).displayName.uppercase(),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = AetherGold,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                )
+                            }
+                            Text("${p.wins}W", color = Color(0xFF34D399), style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                            Text("${p.losses}L", color = Color(0xFFFB7185), style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
                         }
                     }
 
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         XpBarRow("Fire", p.fireXp, ElementType.FIRE.primaryColor)
                         XpBarRow("Water", p.waterXp, ElementType.WATER.primaryColor)
                         XpBarRow("Earth", p.earthXp, ElementType.EARTH.primaryColor)
                         XpBarRow("Air", p.airXp, ElementType.AIR.primaryColor)
+                    }
+
+                    OutlinedButton(
+                        onClick = onOpenWardrobe,
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, AetherGold.copy(alpha = 0.65f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("open_wardrobe_button"),
+                    ) {
+                        Icon(
+                            Icons.Filled.Checkroom,
+                            contentDescription = null,
+                            tint = AetherGold,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "Wardrobe",
+                            color = AetherGold,
+                            style = MaterialTheme.typography.labelLarge,
+                        )
                     }
                 }
             }

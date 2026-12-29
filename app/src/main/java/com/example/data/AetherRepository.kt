@@ -84,6 +84,9 @@ class AetherRepository(
                     "wins" to 0L,
                     "losses" to 0L,
                     "publicProfile" to true,
+                    "robeStyle" to "INDIGO",
+                    "handGlowStyle" to "ELEMENTAL",
+                    "activeTitle" to "INITIATE",
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp(),
                 )
@@ -94,6 +97,9 @@ class AetherRepository(
                         userId = uid,
                         displayName = cleanName,
                         favoriteElement = favoriteElement.name,
+                        robeStyle = "INDIGO",
+                        handGlowStyle = "ELEMENTAL",
+                        activeTitle = "INITIATE",
                     )
                 )
             }
@@ -135,6 +141,32 @@ class AetherRepository(
             db.collection("benders").document(uid).update(
                 mapOf(
                     "favoriteElement" to element.name,
+                    "updatedAt" to FieldValue.serverTimestamp(),
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateLoadout(
+        robeStyle: com.example.game.RobeStyle,
+        handGlowStyle: com.example.game.HandGlowStyle,
+        activeTitle: com.example.game.BenderTitle,
+    ): Result<Unit> {
+        var path = "benders"
+        return try {
+            val uid = requireUserId()
+            path = "benders/$uid"
+            db.collection("benders").document(uid).update(
+                mapOf(
+                    "robeStyle" to robeStyle.name,
+                    "handGlowStyle" to handGlowStyle.name,
+                    "activeTitle" to activeTitle.name,
                     "updatedAt" to FieldValue.serverTimestamp(),
                 )
             ).await()

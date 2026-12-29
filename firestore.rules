@@ -55,6 +55,9 @@ service cloud.firestore {
              data.wins is int && data.wins >= 0 && data.wins <= 1000000 &&
              data.losses is int && data.losses >= 0 && data.losses <= 1000000 &&
              data.publicProfile is bool &&
+             (!('robeStyle' in data) || data.robeStyle in ['INDIGO', 'CRIMSON', 'JADE', 'GILDED']) &&
+             (!('handGlowStyle' in data) || data.handGlowStyle in ['ELEMENTAL', 'SOLAR', 'SAKURA', 'SPIRIT']) &&
+             (!('activeTitle' in data) || data.activeTitle in ['INITIATE', 'FLAME_WALKER', 'WAVE_DANCER', 'STONE_BREAKER', 'SKY_SOVEREIGN']) &&
              isValidTimestamp(data.createdAt) &&
              isValidTimestamp(data.updatedAt);
     }
@@ -114,7 +117,9 @@ service cloud.firestore {
                        incoming().keys().hasOnly([
                          'userId', 'displayName', 'favoriteElement',
                          'fireXp', 'earthXp', 'waterXp', 'airXp', 'totalXp',
-                         'wins', 'losses', 'publicProfile', 'createdAt', 'updatedAt'
+                         'wins', 'losses', 'publicProfile',
+                         'robeStyle', 'handGlowStyle', 'activeTitle',
+                         'createdAt', 'updatedAt'
                        ]) &&
                        isValidBender(incoming()) &&
                        incoming().fireXp == 0 &&
@@ -134,7 +139,9 @@ service cloud.firestore {
                        incoming().diff(existing()).affectedKeys().hasOnly([
                          'displayName', 'favoriteElement',
                          'fireXp', 'earthXp', 'waterXp', 'airXp', 'totalXp',
-                         'wins', 'losses', 'publicProfile', 'updatedAt'
+                         'wins', 'losses', 'publicProfile',
+                         'robeStyle', 'handGlowStyle', 'activeTitle',
+                         'updatedAt'
                        ]);
 
       allow delete: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;

@@ -37,6 +37,7 @@ import com.example.ui.GameScreen
 import com.example.ui.LeaderboardDialog
 import com.example.ui.LobbyScreen
 import com.example.ui.WaitingRoomScreen
+import com.example.ui.WardrobeDialog
 import com.example.ui.theme.AetherbendTheme
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
@@ -134,6 +135,8 @@ private fun TestGameRoot(
             opponentElement = oppEl,
             opponentName = "AI ${aiDifficulty.label}",
             aiDifficulty = aiDifficulty,
+            playerRobe = com.example.game.RobeStyle.fromRaw(testProfile.robeStyle),
+            playerHandGlow = com.example.game.HandGlowStyle.fromRaw(testProfile.handGlowStyle),
         )
         screen = GameScreen.DUEL
     }
@@ -150,9 +153,13 @@ private fun TestGameRoot(
             opponentName = "Dummy",
             aiDifficulty = AiDifficulty.MASTER,
             isPractice = true,
+            playerRobe = com.example.game.RobeStyle.fromRaw(testProfile.robeStyle),
+            playerHandGlow = com.example.game.HandGlowStyle.fromRaw(testProfile.handGlowStyle),
         )
         screen = GameScreen.DUEL
     }
+
+    var showWardrobe by remember { mutableStateOf(false) }
 
     when (screen) {
         GameScreen.LOBBY, GameScreen.WAITING_ROOM -> {
@@ -180,6 +187,7 @@ private fun TestGameRoot(
                     statusMessage = "Sign in with Google to view the global leaderboard."
                 },
                 onOpenEditName = { showEditName = true },
+                onOpenWardrobe = { showWardrobe = true },
                 onSignOut = onExitTestMode,
                 onDismissMessage = { statusMessage = null },
             )
@@ -228,6 +236,21 @@ private fun TestGameRoot(
             },
         )
     }
+
+    if (showWardrobe) {
+        WardrobeDialog(
+            profile = testProfile,
+            onDismiss = { showWardrobe = false },
+            onSaveLoadout = { robe, glow, title ->
+                showWardrobe = false
+                testProfile = testProfile.copy(
+                    robeStyle = robe.name,
+                    handGlowStyle = glow.name,
+                    activeTitle = title.name,
+                )
+            },
+        )
+    }
 }
 
 @Composable
@@ -270,6 +293,7 @@ private fun AetherGameRoot(
 
     var showLeaderboard by remember { mutableStateOf(false) }
     var showEditName by remember { mutableStateOf(false) }
+    var showWardrobe by remember { mutableStateOf(false) }
 
     when (screen) {
         GameScreen.LOBBY -> {
@@ -287,6 +311,7 @@ private fun AetherGameRoot(
                 onJoinRoom = vm::joinPvpRoom,
                 onOpenLeaderboard = { showLeaderboard = true },
                 onOpenEditName = { showEditName = true },
+                onOpenWardrobe = { showWardrobe = true },
                 onSignOut = {
                     signOut(credentialManager = credentialManager, scope = scope)
                 },
@@ -336,5 +361,19 @@ private fun AetherGameRoot(
                 vm.updateDisplayName(updated)
             },
         )
+    }
+
+    if (showWardrobe) {
+        val profile = (profileState as? UiState.Success)?.data
+        if (profile != null) {
+            WardrobeDialog(
+                profile = profile,
+                onDismiss = { showWardrobe = false },
+                onSaveLoadout = { robe, glow, title ->
+                    showWardrobe = false
+                    vm.updateLoadout(robe, glow, title)
+                },
+            )
+        }
     }
 }

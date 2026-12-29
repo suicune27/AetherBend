@@ -39,6 +39,8 @@ data class ActiveDuelConfig(
     val opponentName: String,
     val aiDifficulty: AiDifficulty = AiDifficulty.MASTER,
     val isPractice: Boolean = false,
+    val playerRobe: com.example.game.RobeStyle = com.example.game.RobeStyle.INDIGO,
+    val playerHandGlow: com.example.game.HandGlowStyle = com.example.game.HandGlowStyle.ELEMENTAL,
 )
 
 class AetherViewModel(
@@ -153,6 +155,27 @@ class AetherViewModel(
         }
     }
 
+    fun updateLoadout(
+        robeStyle: com.example.game.RobeStyle,
+        handGlowStyle: com.example.game.HandGlowStyle,
+        activeTitle: com.example.game.BenderTitle,
+    ) {
+        viewModelScope.launch {
+            val res = repository.updateLoadout(robeStyle, handGlowStyle, activeTitle)
+            res.onSuccess {
+                _statusMessage.value = "Loadout equipped."
+            }.onFailure {
+                _statusMessage.value = it.message ?: "Failed to save loadout."
+            }
+        }
+    }
+
+    private fun currentRobe(): com.example.game.RobeStyle =
+        com.example.game.RobeStyle.fromRaw((profileState.value as? UiState.Success)?.data?.robeStyle)
+
+    private fun currentGlow(): com.example.game.HandGlowStyle =
+        com.example.game.HandGlowStyle.fromRaw((profileState.value as? UiState.Success)?.data?.handGlowStyle)
+
     fun startSoloDuel() {
         val playerEl = _selectedElement.value
         val candidates = ElementType.entries.filter { it != playerEl }
@@ -167,6 +190,8 @@ class AetherViewModel(
             opponentElement = oppEl,
             opponentName = "AI ${_aiDifficulty.value.label}",
             aiDifficulty = _aiDifficulty.value,
+            playerRobe = currentRobe(),
+            playerHandGlow = currentGlow(),
         )
         _screen.value = GameScreen.DUEL
     }
@@ -185,6 +210,8 @@ class AetherViewModel(
             opponentName = "Dummy",
             aiDifficulty = AiDifficulty.MASTER,
             isPractice = true,
+            playerRobe = currentRobe(),
+            playerHandGlow = currentGlow(),
         )
         _screen.value = GameScreen.DUEL
     }
@@ -277,6 +304,8 @@ class AetherViewModel(
             playerElement = playerEl,
             opponentElement = oppEl,
             opponentName = oppName,
+            playerRobe = currentRobe(),
+            playerHandGlow = currentGlow(),
         )
         _screen.value = GameScreen.DUEL
 

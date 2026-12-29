@@ -111,6 +111,8 @@ fun DuelArenaScreen(
             isHost = config.isHost,
             isPractice = config.isPractice,
             aiDifficulty = config.aiDifficulty,
+            playerRobe = config.playerRobe,
+            playerHandGlow = config.playerHandGlow,
             soundAndHaptics = sound,
             onHudSnapshot = { snapshot -> hud = snapshot },
             onSyncPacket = onPushSyncPacket,
@@ -465,6 +467,11 @@ fun DuelArenaScreen(
             }
         }
 
+        // Full-screen Demon Slayer Kanji Slash Cut-In Banner (Avatar State, Clashes, Elemental Reactions!)
+        if (!hud.matchEnded) {
+            KanjiSlashOverlay(cutIn = hud.cutIn)
+        }
+
         // Victory / Defeat Match Summary Overlay
         AnimatedVisibility(
             visible = hud.matchEnded,
@@ -500,7 +507,7 @@ fun DuelArenaScreen(
                         horizontalArrangement = Arrangement.SpaceEvenly,
                     ) {
                         StatBadge("CLASHES", "${hud.clashCount}")
-                        StatBadge("COMBOS", "${hud.comboCount}")
+                        StatBadge("REACTIONS", "${hud.reactionCount}")
                         StatBadge("REFLECTS", "${hud.reflectCount}")
                         StatBadge("TIME", formatTimer(hud.matchTimeSec))
                     }

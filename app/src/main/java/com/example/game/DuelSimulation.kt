@@ -101,6 +101,8 @@ data class HudSnapshot(
     val comboCount: Int = 0,
     val playerHitFlash: Float = 0f,
     val practiceHits: Int = 0,
+    val cutIn: CutInBanner? = null,
+    val reactionCount: Int = 0,
 )
 
 class PracticeDummy(
@@ -138,6 +140,8 @@ class DuelSimulation(
     val isHost: Boolean = true,
     val aiDifficulty: AiDifficulty = AiDifficulty.MASTER,
     val isPractice: Boolean = false,
+    val playerRobe: RobeStyle = RobeStyle.INDIGO,
+    val playerHandGlow: HandGlowStyle = HandGlowStyle.ELEMENTAL,
     private val soundAndHaptics: SoundAndHaptics? = null,
     private val onHudSnapshot: (HudSnapshot) -> Unit = {},
     private val onSyncPacket: (LocalSyncPacket) -> Unit = {},
@@ -201,8 +205,13 @@ class DuelSimulation(
     var oppAvatarTimer = 0f
     val oppAvatarActive: Boolean get() = oppAvatarTimer > 0f
 
-    // Impact juice: hitstop freeze-frame, FOV kick, dynamic scene point light
+    // Impact juice: hitstop freeze-frame, dramatic slow-mo cut-in, FOV kick, dynamic scene point light
     var hitstopTimer = 0f
+    var slowMoTimer = 0f
+    var cutInBanner: CutInBanner? = null
+    private var cutInTimer = 0f
+    private var cutInSeq = 0L
+    var reactionCount = 0
     var fovKick = 0f
     val dynamicLightPos = floatArrayOf(0f, 3.5f, 0f)
     val dynamicLightColor = floatArrayOf(1f, 0.72f, 0.32f)
@@ -351,12 +360,26 @@ class DuelSimulation(
         // Unleash immediate golden elemental nova knocking back & clearing projectiles!
         clearEnemyProjectilesNear(playerPos[0], playerPos[2], 7.5f, fromPlayer = true)
         triggerShockwave(true, playerElement, playerPos, isUltimate = true)
-        fovKick = 11f
-        hitstopTimer = 0.055f
-        screenShake = 0.72f
+        fovKick = 12f
+        hitstopTimer = 0.065f
+        screenShake = 0.78f
         soundAndHaptics?.playAvatarState()
-        showBanner("AVATAR STATE!", playerElement, 1.45f)
-        setDynamicGlow(playerPos[0], playerPos[1] + 1.8f, playerPos[2], 1.0f, 0.88f, 0.36f, 6.5f)
+        val elKanji = when (playerElement) {
+            ElementType.FIRE -> "炎"
+            ElementType.WATER -> "水"
+            ElementType.EARTH -> "地"
+            ElementType.AIR -> "風"
+        }
+        triggerCutIn(
+            kanji = elKanji,
+            title = "AVATAR STATE",
+            subtitle = "${playerElement.displayName.uppercase()} ASCENDANT",
+            color = androidx.compose.ui.graphics.Color(1.0f, 0.86f, 0.30f),
+            isUltimate = true,
+            durationSec = 1.12f,
+            slowMoSec = 0.62f,
+        )
+        setDynamicGlow(playerPos[0], playerPos[1] + 1.8f, playerPos[2], 1.0f, 0.88f, 0.36f, 7.2f)
         sendSyncPacket(SpellAction.SHOCKWAVE)
         emitHud(force = true)
     }
@@ -437,14 +460,27 @@ class DuelSimulation(
             }
         }
 
-        // Crisp impact hitstop freeze-frame (keeps particles & shake vibrant!)
-        val dt = if (hitstopTimer > 0f) {
-            hitstopTimer = (hitstopTimer - clampedDt).coerceAtLeast(0f)
-            clampedDt * 0.18f
-        } else {
-            clampedDt
+        // Crisp impact hitstop freeze-frame + anime slow-mo cut-in curve!
+        val dt = when {
+            hitstopTimer > 0f -> {
+                hitstopTimer = (hitstopTimer - clampedDt).coerceAtLeast(0f)
+                clampedDt * 0.14f
+            }
+            slowMoTimer > 0f -> {
+                slowMoTimer = (slowMoTimer - clampedDt).coerceAtLeast(0f)
+                val easeOut = (1f - (slowMoTimer / 0.65f)).coerceIn(0f, 1f)
+                clampedDt * (0.24f + easeOut * 0.56f)
+            }
+            else -> clampedDt
         }
         simTime += dt
+
+        if (cutInTimer > 0f) {
+            cutInTimer -= clampedDt
+            if (cutInTimer <= 0f) {
+                cutInBanner = null
+            }
+        }
 
         if (bannerTimer > 0f) {
             bannerTimer -= clampedDt
@@ -724,8 +760,16 @@ class DuelSimulation(
             oppFlightEnergy = 1f
             clearEnemyProjectilesNear(oppPos[0], oppPos[2], 6.5f, fromPlayer = false)
             triggerShockwave(false, opponentElement, oppPos, isUltimate = true)
-            showBanner("RIVAL SURGE!", opponentElement, 1.25f)
             soundAndHaptics?.playAvatarState()
+            triggerCutIn(
+                kanji = "覇",
+                title = "RIVAL SURGE",
+                subtitle = "${opponentElement.displayName.uppercase()} UNLEASHED",
+                color = opponentElement.glowColor,
+                isUltimate = true,
+                durationSec = 1.0f,
+                slowMoSec = 0.45f,
+            )
         }
 
         // Update AI flight energy & altitude
@@ -1236,27 +1280,19 @@ class DuelSimulation(
                     localTangent <= b.halfWidth + p.radius &&
                     p.y <= b.y + b.currentHeight + 0.35f
                 ) {
-                    // Check Elemental Barrier Combo!
-                    val comboBonus = checkBarrierCombo(p.element, b.element)
-                    if (comboBonus != null) {
-                        val (label, bonusDmg) = comboBonus
+                    // Check Elemental Barrier Reaction!
+                    val reaction = ElementReaction.fromElements(p.element, b.element)
+                    if (reaction != null) {
                         comboCount++
+                        reactionCount++
                         b.hp = 0f
                         shatterBarrier(b)
-                        spawnShockwaveRing(b.x, b.y + 1.0f, b.z, p.element, 6.2f, true)
-                        spawnBurst(b.x, b.y + 1.2f, b.z, p.element, 26, 13f)
-                        spawnBurst(b.x, b.y + 1.2f, b.z, b.element, 22, 11f)
-                        setDynamicGlow(b.x, b.y + 1.5f, b.z, 1.0f, 0.85f, 0.42f, 6.0f)
-                        hitstopTimer = 0.048f
-                        fovKick = (fovKick + 5.5f).coerceAtMost(12f)
-                        soundAndHaptics?.playCombo()
-                        showBanner(label, p.element, 1.05f)
-                        // Splash damage to barrier owner if standing close!
+                        triggerReactionBurst(b.x, b.y + 1.15f, b.z, reaction, p.element, b.element, fromPlayer = p.fromPlayer)
                         val ownerPos = if (b.fromPlayer) playerPos else oppPos
-                        if (hypot(ownerPos[0] - b.x, ownerPos[2] - b.z) < 5.5f) {
-                            applyDamage(toPlayer = b.fromPlayer, amount = bonusDmg, element = p.element, heavy = true, fromCombo = true)
+                        if (hypot(ownerPos[0] - b.x, ownerPos[2] - b.z) < 6.0f) {
+                            applyDamage(toPlayer = b.fromPlayer, amount = reaction.bonusDamage, element = p.element, heavy = true, fromCombo = true)
                         }
-                        if (p.fromPlayer) playerAvatarCharge = (playerAvatarCharge + 0.14f).coerceAtMost(1f)
+                        if (p.fromPlayer) playerAvatarCharge = (playerAvatarCharge + 0.16f).coerceAtMost(1f)
                         else oppAvatarCharge = (oppAvatarCharge + 0.12f).coerceAtMost(1f)
                     } else {
                         b.hp -= p.damage
@@ -1341,16 +1377,34 @@ class DuelSimulation(
                     a.active = false
                     b.active = false
                     clashCount++
-                    playerAvatarCharge = (playerAvatarCharge + 0.12f).coerceAtMost(1f)
-                    spawnShockwaveRing(mx, my, mz, a.element, 4.8f, true)
-                    spawnBurst(mx, my, mz, a.element, 24, 13f)
-                    spawnBurst(mx, my, mz, b.element, 24, 13f)
-                    setDynamicGlow(mx, my, mz, 1.0f, 0.90f, 0.45f, 6.2f)
-                    hitstopTimer = 0.042f
-                    fovKick = (fovKick + 4.0f).coerceAtMost(12f)
-                    screenShake = (screenShake + 0.48f).coerceAtMost(0.88f)
-                    soundAndHaptics?.playClash()
-                    showBanner("CLASH!", a.element, 0.85f)
+                    playerAvatarCharge = (playerAvatarCharge + 0.14f).coerceAtMost(1f)
+                    val reaction = ElementReaction.fromElements(a.element, b.element)
+                    if (reaction != null && (a.isArc || b.isArc || a.reflected || b.reflected || clashCount == 1)) {
+                        reactionCount++
+                        triggerReactionBurst(mx, my, mz, reaction, a.element, b.element, fromPlayer = true)
+                    } else {
+                        spawnShockwaveRing(mx, my, mz, a.element, 4.8f, true)
+                        spawnBurst(mx, my, mz, a.element, 24, 13f)
+                        spawnBurst(mx, my, mz, b.element, 24, 13f)
+                        setDynamicGlow(mx, my, mz, 1.0f, 0.90f, 0.45f, 6.2f)
+                        hitstopTimer = 0.046f
+                        fovKick = (fovKick + 4.5f).coerceAtMost(12f)
+                        screenShake = (screenShake + 0.52f).coerceAtMost(0.90f)
+                        soundAndHaptics?.playClash()
+                        if (clashCount == 1 || a.isArc || b.isArc) {
+                            triggerCutIn(
+                                kanji = "閃",
+                                title = "CLASH!",
+                                subtitle = "${a.element.displayName} × ${b.element.displayName}".uppercase(),
+                                color = androidx.compose.ui.graphics.Color(1.0f, 0.92f, 0.48f),
+                                isUltimate = false,
+                                durationSec = 0.72f,
+                                slowMoSec = 0.28f,
+                            )
+                        } else {
+                            showBanner("CLASH!", a.element, 0.85f)
+                        }
+                    }
                     break
                 }
             }
@@ -1369,23 +1423,27 @@ class DuelSimulation(
         val existingStatus = if (toPlayer) playerStatus else oppStatus
         var dmg = amount
 
-        // Check crisp Elemental Status Combo reaction!
+        // Check crisp Elemental Reaction combo (Steam, Magma, Shatter, Inferno, Tempest, Dust Devil)!
         if (!fromCombo && !fromStatusTick) {
-            val combo = checkStatusCombo(element, existingStatus)
-            if (combo != null) {
-                val (label, bonus) = combo
-                dmg += bonus
+            val reaction = ElementReaction.fromHitAndStatus(element, existingStatus)
+            if (reaction != null) {
+                dmg += reaction.bonusDamage
                 comboCount++
+                reactionCount++
                 val pos = if (toPlayer) playerPos else oppPos
-                spawnShockwaveRing(pos[0], pos[1] + 1.1f, pos[2], element, 4.4f, true)
-                spawnBurst(pos[0], pos[1] + 1.2f, pos[2], element, 24, 12f)
-                setDynamicGlow(pos[0], pos[1] + 1.5f, pos[2], 1.0f, 0.85f, 0.42f, 5.5f)
-                hitstopTimer = 0.046f
-                fovKick = (fovKick + 4.8f).coerceAtMost(12f)
-                soundAndHaptics?.playCombo()
-                showBanner(label, element, 1.0f)
-                if (toPlayer) { playerStatus = ElementStatus.NONE; playerStatusTimer = 0f }
-                else { oppStatus = ElementStatus.NONE; oppStatusTimer = 0f }
+                val vel = if (toPlayer) playerVel else oppVel
+                vel[0] *= reaction.knockbackBoost
+                vel[2] *= reaction.knockbackBoost
+                triggerReactionBurst(pos[0], pos[1] + 1.15f, pos[2], reaction, element, if (toPlayer) opponentElement else playerElement, fromPlayer = !toPlayer)
+                if (toPlayer) {
+                    playerStatus = reaction.secondaryStatus
+                    playerStatusTimer = if (reaction.secondaryStatus == ElementStatus.NONE) 0f else 2.2f
+                    playerBurnTick = 0.6f
+                } else {
+                    oppStatus = reaction.secondaryStatus
+                    oppStatusTimer = if (reaction.secondaryStatus == ElementStatus.NONE) 0f else 2.2f
+                    oppBurnTick = 0.6f
+                }
             } else {
                 // Earth CRACK boosts incoming damage 25%
                 if (existingStatus == ElementStatus.CRACK) dmg = (dmg * 1.25f).toInt()
@@ -1692,6 +1750,57 @@ class DuelSimulation(
         emitHud(force = true)
     }
 
+    private fun triggerCutIn(
+        kanji: String,
+        title: String,
+        subtitle: String,
+        color: androidx.compose.ui.graphics.Color,
+        isUltimate: Boolean,
+        durationSec: Float,
+        slowMoSec: Float,
+    ) {
+        cutInSeq++
+        cutInBanner = CutInBanner(
+            id = cutInSeq,
+            kanji = kanji,
+            title = title,
+            subtitle = subtitle,
+            color = color,
+            isUltimate = isUltimate,
+        )
+        cutInTimer = durationSec
+        slowMoTimer = slowMoSec.coerceAtLeast(slowMoTimer)
+        emitHud(force = true)
+    }
+
+    private fun triggerReactionBurst(
+        x: Float,
+        y: Float,
+        z: Float,
+        reaction: ElementReaction,
+        elA: ElementType,
+        elB: ElementType,
+        fromPlayer: Boolean,
+    ) {
+        spawnShockwaveRing(x, y, z, elA, 6.4f, true)
+        spawnBurst(x, y, z, elA, 22, 13f)
+        spawnBurst(x, y, z, elB, 18, 11f)
+        setDynamicGlow(x, y + 0.5f, z, reaction.accentR, reaction.accentG, reaction.accentB, 6.8f)
+        hitstopTimer = 0.052f
+        fovKick = (fovKick + 6.0f).coerceAtMost(13f)
+        screenShake = (screenShake + 0.58f).coerceAtMost(0.95f)
+        soundAndHaptics?.playReaction(reaction)
+        triggerCutIn(
+            kanji = reaction.kanji,
+            title = reaction.title,
+            subtitle = reaction.subtitle,
+            color = reaction.accentColor,
+            isUltimate = false,
+            durationSec = 0.86f,
+            slowMoSec = if (fromPlayer) 0.34f else 0.22f,
+        )
+    }
+
     private fun sendSyncPacket(action: SpellAction) {
         if (!isPvp) return
         if (action != SpellAction.NONE) {
@@ -1749,6 +1858,8 @@ class DuelSimulation(
                 comboCount = comboCount,
                 playerHitFlash = playerHitFlash,
                 practiceHits = practiceHits,
+                cutIn = cutInBanner,
+                reactionCount = reactionCount,
             )
         )
     }

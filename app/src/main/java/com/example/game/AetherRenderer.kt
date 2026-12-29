@@ -719,8 +719,48 @@ class AetherRenderer(
             val iy = islandHeights[idx] + sin(sim.simTime * 0.9f + idx * 1.7f) * 0.65f
             drawMeshEuler(crystalMesh, ix, iy - 1.2f, iz, 180f, idx * 45f, 0f, 3.6f, 4.8f, 3.2f, 0.16f, 0.18f, 0.28f, 1f, 0.02f, 0.02f, 0.04f)
             drawMesh(cylMesh, ix, iy + 0.9f, iz, 0f, 3.4f, 0.8f, 3.4f, 0.24f, 0.26f, 0.36f, 1f, 0.03f, 0.03f, 0.06f)
-            // Small floating glowing shrine beacon on each sky island
             drawMesh(coneMesh, ix, iy + 2.4f, iz, 0f, 0.55f, 1.8f, 0.55f, 0.96f, 0.74f, 0.28f, 0.9f, 0.78f, 0.52f, 0.12f)
+        }
+
+        // 8 Carved Stone Temple Lanterns (Toro) lining the outer rim with flickering amber shoji glow!
+        for (li in 0 until 8) {
+            val deg = li * 45f + 22.5f
+            val rad = Math.toRadians(deg.toDouble())
+            val lx = -sin(rad).toFloat() * 16.05f
+            val lz = -cos(rad).toFloat() * 16.05f
+            val flick = 0.82f + sin(sim.simTime * 8.5f + li * 2.1f) * 0.16f
+            // Base plinth + column + firebox shelf
+            drawMesh(cubeMesh, lx, 0.18f, lz, deg, 0.86f, 0.36f, 0.86f, 0.18f, 0.20f, 0.28f, 1f, 0.01f, 0.01f, 0.02f)
+            drawMesh(cylMesh, lx, 0.96f, lz, deg, 0.22f, 1.28f, 0.22f, 0.22f, 0.24f, 0.33f, 1f, 0.01f, 0.01f, 0.02f)
+            drawMesh(cubeMesh, lx, 1.66f, lz, deg, 0.74f, 0.16f, 0.74f, 0.26f, 0.28f, 0.38f, 1f, 0.02f, 0.02f, 0.04f)
+            // Warm glowing amber lantern core
+            drawMesh(cubeMesh, lx, 2.02f, lz, deg, 0.44f, 0.56f, 0.44f, 1.0f, 0.74f, 0.28f, 0.95f, 0.92f * flick, 0.52f * flick, 0.12f * flick)
+            // Pagoda stone cap roof + finial jewel
+            drawMesh(coneMesh, lx, 2.52f, lz, deg, 0.74f, 0.46f, 0.74f, 0.16f, 0.18f, 0.26f, 1f, 0.02f, 0.02f, 0.04f)
+            drawMesh(sphereMesh, lx, 2.78f, lz, 0f, 0.11f, 0.14f, 0.11f, 0.92f, 0.72f, 0.24f, 1f, 0.42f, 0.26f, 0.05f)
+        }
+
+        // Pair of tall fluttering vermilion-gold Nobori prayer banners framing the hero North Torii!
+        for (side in handSides) {
+            val nx = side * 6.8f
+            val nz = -16.8f
+            val sway = sin(sim.simTime * 3.4f + side * 1.1f) * 9.5f
+            drawMesh(cylMesh, nx, 3.2f, nz, 0f, 0.10f, 6.4f, 0.10f, 0.18f, 0.15f, 0.14f, 1f, 0f, 0f, 0f)
+            drawMesh(cubeMesh, nx + side * 0.42f, 6.18f, nz, 0f, 0.95f, 0.08f, 0.08f, 0.88f, 0.68f, 0.22f, 1f, 0.25f, 0.16f, 0.03f)
+            drawMeshEuler(cubeMesh, nx + side * 0.48f, 4.45f, nz, sway * 0.45f, 0f, sway, 0.88f, 3.35f, 0.045f, 0.72f, 0.13f, 0.14f, 0.96f, 0.34f, 0.06f, 0.04f)
+            drawMeshEuler(ringMesh, nx + side * 0.48f, 4.65f, nz - 0.035f, 90f, 0f, sway, 0.28f, 0.18f, 0.28f, 0.98f, 0.80f, 0.28f, 1f, 0.52f, 0.34f, 0.06f)
+        }
+
+        // Carved stepped stone dais molding & glowing spirit wisps orbiting below the Sanctuary Halo!
+        drawMesh(ringMesh, 0f, ArenaGeometry.PLATFORM_HEIGHT * 0.42f, 0f, 0f, ArenaGeometry.PLATFORM_RADIUS * 1.03f, 0.38f, ArenaGeometry.PLATFORM_RADIUS * 1.03f, 0.82f, 0.64f, 0.22f, 1f, 0.22f, 0.14f, 0.03f)
+        for (wi in 0 until 8) {
+            val wang = sim.simTime * 0.48f + wi * 0.785f
+            val wr = 9.2f + sin(sim.simTime * 1.2f + wi) * 1.4f
+            val wx = cos(wang) * wr
+            val wz = sin(wang) * wr
+            val wy = 10.6f + sin(sim.simTime * 2.1f + wi * 1.7f) * 1.15f
+            val wEl = ElementType.entries[wi % ElementType.entries.size]
+            drawMesh(sphereMesh, wx, wy, wz, 0f, 0.18f, 0.26f, 0.18f, wEl.glGlowR, wEl.glGlowG, wEl.glGlowB, 0.88f, wEl.glR * 0.85f, wEl.glG * 0.85f, wEl.glB * 0.85f)
         }
     }
 
@@ -759,6 +799,8 @@ class AetherRenderer(
             isDeflecting = sim.oppDeflecting,
             status = sim.oppStatus,
             avatarActive = sim.oppAvatarActive,
+            robe = RobeStyle.INDIGO,
+            handGlow = HandGlowStyle.ELEMENTAL,
         )
     }
 
@@ -772,6 +814,8 @@ class AetherRenderer(
             isDeflecting = sim.playerDeflecting,
             status = sim.playerStatus,
             avatarActive = sim.playerAvatarActive,
+            robe = sim.playerRobe,
+            handGlow = sim.playerHandGlow,
         )
     }
 
@@ -834,20 +878,28 @@ class AetherRenderer(
         element: ElementType, stance: BenderStance,
         hitFlash: Float, isDeflecting: Boolean,
         status: ElementStatus, avatarActive: Boolean,
+        robe: RobeStyle,
+        handGlow: HandGlowStyle,
     ) {
         val isFlying = stance == BenderStance.FLY
         val isDash = stance == BenderStance.DASH
         val flash = hitFlash * 0.82f
+        val recoil = hitFlash * 22f
         val t = sim.simTime
         val breathe = sin(t * 3.1f) * 0.032f
-        val sway = sin(t * 2.2f) * 0.03f
+        val sway = sin(t * 2.2f) * 0.034f
+        val glowR = handGlow.resolveR(element)
+        val glowG = handGlow.resolveG(element)
+        val glowB = handGlow.resolveB(element)
         val er = element.glR * 0.26f + flash + if (avatarActive) 0.26f else 0f
         val eg = element.glG * 0.26f + flash + if (avatarActive) 0.20f else 0f
         val eb = element.glB * 0.26f + flash + if (avatarActive) 0.08f else 0f
 
         val skinR = 0.82f + flash * 0.15f; val skinG = 0.64f + flash * 0.10f; val skinB = 0.50f + flash * 0.08f
-        val tunicR = 0.12f + flash * 0.45f; val tunicG = 0.15f + flash * 0.35f; val tunicB = 0.24f + flash * 0.3f
-        val trimR = 0.90f; val trimG = 0.70f; val trimB = 0.24f
+        val tunicR = (robe.tunicR + flash * 0.45f).coerceAtMost(1f)
+        val tunicG = (robe.tunicG + flash * 0.35f).coerceAtMost(1f)
+        val tunicB = (robe.tunicB + flash * 0.30f).coerceAtMost(1f)
+        val trimR = robe.trimR; val trimG = robe.trimG; val trimB = robe.trimB
         val hairR = 0.09f; val hairG = 0.09f; val hairB = 0.14f
 
         // Grounded soft contact shadow + elemental aura ring beneath character
@@ -855,28 +907,29 @@ class AetherRenderer(
         val altGap = (y - groundY).coerceAtLeast(0f)
         val shadowScale = (1.18f - altGap * 0.06f).coerceIn(0.45f, 1.25f)
         drawMesh(cylMesh, x, groundY, z, 0f, shadowScale * 0.95f, 0.02f, shadowScale * 0.95f, 0.01f, 0.01f, 0.03f, (0.58f - altGap * 0.05f).coerceIn(0.18f, 0.58f), 0f, 0f, 0f)
-        drawMesh(ringMesh, x, groundY + 0.03f, z, 0f, if (isFlying) 1.55f else 1.12f, 0.42f, if (isFlying) 1.55f else 1.12f, element.glR, element.glG, element.glB, if (isFlying) 0.50f else 0.92f, element.glR * 0.42f, element.glG * 0.42f, element.glB * 0.42f)
+        drawMesh(ringMesh, x, groundY + 0.03f, z, 0f, if (isFlying) 1.55f else 1.12f, 0.42f, if (isFlying) 1.55f else 1.12f, glowR, glowG, glowB, if (isFlying) 0.50f else 0.92f, glowR * 0.42f, glowG * 0.42f, glowB * 0.42f)
 
         val rad = Math.toRadians(yawDeg.toDouble())
         val fwdX = -sin(rad).toFloat()
         val fwdZ = -cos(rad).toFloat()
 
-        // Body posture per combat stance
-        val bodyPitch = when {
+        // Body posture per combat stance + snappy physical hit-stagger lean!
+        val bodyPitch = (when {
             isFlying -> -18f
             isDash -> -22f
-            stance == BenderStance.CAST -> -12f
-            stance == BenderStance.SHOCKWAVE -> -26f
-            stance == BenderStance.WALL -> 8f
+            stance == BenderStance.CAST -> -14f
+            stance == BenderStance.SHOCKWAVE -> -28f
+            stance == BenderStance.WALL -> 9f
+            stance == BenderStance.DEFLECT -> 6f
             else -> -4f
-        }
+        }) + recoil
         val bodyTwist = when (stance) {
-            BenderStance.CAST -> 18f
-            BenderStance.SWEEP -> sin(t * 9f) * 28f
-            BenderStance.IDLE -> 12f + sway * 90f
+            BenderStance.CAST -> 20f
+            BenderStance.SWEEP -> sin(t * 9f) * 30f
+            BenderStance.IDLE -> 12f + sway * 105f
             else -> 0f
-        }
-        val hipY = y + (if (isFlying) 1.02f else 0.86f) + breathe * 0.5f
+        } + recoil * 0.45f
+        val hipY = y + (if (isFlying) 1.02f else 0.86f) + breathe * 0.65f
 
         // Character Root -> Pelvis/Hip transform (strict hierarchical rig!)
         Matrix.setIdentityM(handRootMatrix, 0)
@@ -1034,14 +1087,17 @@ class AetherRenderer(
             drawFromMatrix(bone2Matrix, sphereMesh, 0f, 0f, 0f, 0f, 0f, 0f, 0.082f, 0.082f, 0.082f, tunicR * 1.15f, tunicG * 1.15f, tunicB * 1.15f, 1f, 0f, 0f, 0f)
             drawFromMatrix(bone2Matrix, capsuleMesh, 0f, 0f, 0f, 0f, 0f, 0f, 0.15f, 0.14f, 0.34f, element.glR, element.glG, element.glB, 1f, er * 0.45f, eg * 0.45f, eb * 0.45f)
             drawFromMatrix(bone2Matrix, ringMesh, 0f, 0f, -0.28f, 90f, 0f, 0f, 0.082f, 0.38f, 0.082f, trimR, trimG, trimB, 1f, 0.32f, 0.22f, 0.04f)
-            // Sculpted glowing bender hand at wrist tip
-            drawFromMatrix(bone2Matrix, palmMesh, 0f, 0f, -0.32f, 0f, 0f, 0f, 0.15f, 0.14f, 0.18f, skinR, skinG, skinB, 1f, element.glR * 0.35f, element.glG * 0.35f, element.glB * 0.35f)
-            drawFromMatrix(bone2Matrix, sphereMesh, 0f, -0.02f, -0.44f, 0f, 0f, 0f, 0.085f, 0.085f, 0.085f, element.glGlowR, element.glGlowG, element.glGlowB, 1f, element.glR * 0.92f, element.glG * 0.92f, element.glB * 0.92f)
+            // Sculpted glowing bender hand at wrist tip (tinted with custom HandGlowStyle!)
+            drawFromMatrix(bone2Matrix, palmMesh, 0f, 0f, -0.32f, 0f, 0f, 0f, 0.15f, 0.14f, 0.18f, skinR, skinG, skinB, 1f, glowR * 0.35f, glowG * 0.35f, glowB * 0.35f)
+            drawFromMatrix(bone2Matrix, sphereMesh, 0f, -0.02f, -0.44f, 0f, 0f, 0f, 0.088f, 0.088f, 0.088f, glowR, glowG, glowB, 1f, glowR * 0.92f, glowG * 0.92f, glowB * 0.92f)
+            if (stance != BenderStance.IDLE || avatarActive) {
+                drawFromMatrix(bone2Matrix, ringMesh, 0f, 0f, -0.36f, 90f, t * 210f * side, 0f, 0.14f, 0.32f, 0.14f, glowR, glowG, glowB, 0.85f, glowR * 0.72f, glowG * 0.72f, glowB * 0.72f)
+            }
 
             if (isFlying) {
                 val pulse = 0.85f + sin(t * 38f + side) * 0.18f
-                drawFromMatrix(bone2Matrix, coneMesh, 0f, -0.68f * pulse, -0.40f, 180f, 0f, 0f, 0.24f, 1.38f * pulse, 0.24f, element.glR, element.glG, element.glB, 0.68f, element.glR * 1.15f, element.glG * 1.15f, element.glB * 1.15f)
-                drawFromMatrix(bone2Matrix, coneMesh, 0f, -0.40f * pulse, -0.40f, 180f, 0f, 0f, 0.12f, 0.78f * pulse, 0.12f, 1f, 0.96f, 0.85f, 0.90f, element.glGlowR, element.glGlowG, element.glGlowB)
+                drawFromMatrix(bone2Matrix, coneMesh, 0f, -0.68f * pulse, -0.40f, 180f, 0f, 0f, 0.24f, 1.38f * pulse, 0.24f, element.glR, element.glG, element.glB, 0.68f, glowR * 1.15f, glowG * 1.15f, glowB * 1.15f)
+                drawFromMatrix(bone2Matrix, coneMesh, 0f, -0.40f * pulse, -0.40f, 180f, 0f, 0f, 0.12f, 0.78f * pulse, 0.12f, 1f, 0.96f, 0.85f, 0.90f, glowR, glowG, glowB)
             }
         }
 
@@ -1109,10 +1165,16 @@ class AetherRenderer(
         val rightZ = -sin(sim.playerYaw)
         val yawDeg = Math.toDegrees(sim.playerYaw.toDouble()).toFloat()
 
-        // Warm natural skin & rich indigo temple sleeve colors
+        // Warm natural skin + player's equipped RobeStyle sleeve & trim + HandGlowStyle aura!
+        val robe = sim.playerRobe
+        val handGlow = sim.playerHandGlow
+        val gR = handGlow.resolveR(el)
+        val gG = handGlow.resolveG(el)
+        val gB = handGlow.resolveB(el)
         val skinR = 0.80f; val skinG = 0.61f; val skinB = 0.47f
         val skinShadeR = 0.66f; val skinShadeG = 0.47f; val skinShadeB = 0.35f
-        val sleeveR = 0.14f; val sleeveG = 0.16f; val sleeveB = 0.25f
+        val sleeveR = robe.tunicR; val sleeveG = robe.tunicG; val sleeveB = robe.tunicB
+        val trimR = robe.trimR; val trimG = robe.trimG; val trimB = robe.trimB
         val wrapR = 0.26f; val wrapG = 0.21f; val wrapB = 0.17f
 
         val smoothAlpha = (1f - kotlin.math.exp(-lastFrameDt * 13f)).coerceIn(0.06f, 1f)
@@ -1269,10 +1331,12 @@ class AetherRenderer(
             // Wrapped leather forearm straps for crisp martial-arts detail
             drawFromMatrix(bone1Matrix, ringMesh, 0f, 0f, 0.15f, 90f, 0f, 0f, 0.062f, 0.36f, 0.056f, wrapR, wrapG, wrapB, 1f, 0f, 0f, 0f)
             drawFromMatrix(bone1Matrix, ringMesh, 0f, 0f, 0.24f, 90f, 0f, 0f, 0.068f, 0.36f, 0.060f, wrapR, wrapG, wrapB, 1f, 0f, 0f, 0f)
-            // Ornamental gold elemental bracer cuff right above wrist
-            drawFromMatrix(bone1Matrix, ringMesh, 0f, 0f, 0.095f, 90f, 0f, 0f, 0.060f, 0.42f, 0.052f, 0.92f, 0.72f, 0.22f, 1f, 0.36f, 0.24f, 0.04f)
-            // Thin recessed glowing elemental channel along outer forearm
-            drawFromMatrix(bone1Matrix, capsuleMesh, 0f, 0.048f, 0.28f, 0f, 0f, 0f, 0.015f, 0.010f, 0.18f, el.glGlowR, el.glGlowG, el.glGlowB, 1f, el.glR * 0.72f, el.glG * 0.72f, el.glB * 0.72f)
+            // Ornamental robe-matched bracer cuff right above wrist
+            drawFromMatrix(bone1Matrix, ringMesh, 0f, 0f, 0.095f, 90f, 0f, 0f, 0.062f, 0.44f, 0.054f, trimR, trimG, trimB, 1f, trimR * 0.38f, trimG * 0.32f, trimB * 0.12f)
+            // Secondary delicate outer braided cuff ring
+            drawFromMatrix(bone1Matrix, ringMesh, 0f, 0f, 0.34f, 90f, 0f, 0f, 0.072f, 0.28f, 0.062f, trimR * 0.85f, trimG * 0.85f, trimB * 0.85f, 1f, trimR * 0.18f, trimG * 0.14f, trimB * 0.04f)
+            // Thin recessed glowing elemental channel along outer forearm (HandGlowStyle!)
+            drawFromMatrix(bone1Matrix, capsuleMesh, 0f, 0.048f, 0.28f, 0f, 0f, 0f, 0.017f, 0.011f, 0.20f, gR, gG, gB, 1f, gR * 0.78f, gG * 0.78f, gB * 0.78f)
 
             // 2. Organic wrist joint & sculpted arched palm anchored at wrist pivot (0,0,0) -> knuckles (0,0,-0.105)
             Matrix.setIdentityM(childMatrix, 0)
@@ -1360,48 +1424,55 @@ class AetherRenderer(
             drawFromMatrix(bone2Matrix, capsuleMesh, 0f, 0f, 0f, 0f, 0f, 0f, 0.023f, 0.020f, 0.032f, skinR * 0.94f + el.glR * 0.10f, skinG * 0.94f + el.glG * 0.10f, skinB * 0.94f + el.glB * 0.10f, 1f, el.glR * 0.22f, el.glG * 0.22f, el.glB * 0.22f)
             drawFromMatrix(bone2Matrix, sphereMesh, 0f, 0.007f, -0.022f, 0f, 0f, 0f, 0.008f, 0.003f, 0.010f, 0.94f, 0.85f, 0.79f, 1f, el.glR * 0.18f, el.glG * 0.18f, el.glB * 0.18f)
 
-            // 5. Sleek glowing Palm Focus Core / Iron Man Repulsor
-            val glowBoost = if (isFlying || sim.playerDeflecting || stance != BenderStance.IDLE) 1.15f else 0.62f
+            // 5. Sleek glowing Palm Focus Core / Iron Man Repulsor (tinted with HandGlowStyle!)
+            val glowBoost = if (isFlying || sim.playerDeflecting || stance != BenderStance.IDLE) 1.15f else 0.65f
             drawFromMatrix(
                 palmMatrix, sphereMesh, 0f, -0.022f, -0.056f, 0f, 0f, 0f,
-                if (isFlying) 0.034f else 0.026f,
-                if (isFlying) 0.014f else 0.012f,
-                if (isFlying) 0.034f else 0.026f,
-                1f, 0.96f, 0.88f, 1f,
-                el.glGlowR * glowBoost, el.glGlowG * glowBoost, el.glGlowB * glowBoost
+                if (isFlying) 0.036f else 0.028f,
+                if (isFlying) 0.015f else 0.013f,
+                if (isFlying) 0.036f else 0.028f,
+                1f, 0.96f, 0.90f, 1f,
+                gR * glowBoost, gG * glowBoost, gB * glowBoost
             )
 
-            // 6. Iron Man Dual-Hand Thruster Cones OR delicate orbiting elemental sigil ring (anime cel-shaded!)
+            // 6. Iron Man Dual-Hand Thruster Cones OR counter-rotating elemental sigil rings (anime cel-shaded!)
             curToonStyle = el.shaderKind
             if (isFlying) {
                 val pulse = 0.86f + sin(t * 42f + side) * 0.16f
                 drawFromMatrix(
                     palmMatrix, coneMesh, 0f, -0.34f * pulse, -0.056f, 180f, 0f, 0f,
                     0.13f, 0.68f * pulse, 0.13f,
-                    el.glR, el.glG, el.glB, 0.72f,
-                    el.glR * 1.15f, el.glG * 1.15f, el.glB * 1.15f
+                    gR, gG, gB, 0.72f,
+                    gR * 1.12f, gG * 1.12f, gB * 1.12f
                 )
                 drawFromMatrix(
                     palmMatrix, coneMesh, 0f, -0.20f * pulse, -0.056f, 180f, 0f, 0f,
                     0.068f, 0.36f * pulse, 0.068f,
                     1f, 0.98f, 0.90f, 0.90f,
-                    el.glGlowR * 1.25f, el.glGlowG * 1.25f, el.glGlowB * 1.25f
+                    gR * 1.25f, gG * 1.25f, gB * 1.25f
                 )
                 drawFromMatrix(
                     palmMatrix, ringMesh, 0f, -0.10f - ((t * 3.2f) % 0.36f), -0.056f,
                     0f, t * 240f * side, 0f,
                     0.13f + ((t * 1.2f) % 0.12f), 0.24f, 0.13f + ((t * 1.2f) % 0.12f),
-                    el.glGlowR, el.glGlowG, el.glGlowB, 0.85f,
-                    el.glR * 0.9f, el.glG * 0.9f, el.glB * 0.9f
+                    gR, gG, gB, 0.85f,
+                    gR * 0.9f, gG * 0.9f, gB * 0.9f
                 )
             } else {
-                // Sleek tilted orbiting elemental energy ring floating gently around each open palm
+                // Inner orbiting elemental sigil ring + crisp slender counter-rotating rune halo!
                 drawFromMatrix(
                     palmMatrix, ringMesh, 0f, 0.068f, -0.062f,
-                    18f, t * 140f * side, side * -12f,
+                    18f, t * 145f * side, side * -12f,
                     0.088f, 0.22f, 0.088f,
-                    el.glGlowR, el.glGlowG, el.glGlowB, 0.90f,
-                    el.glR * glowBoost, el.glG * glowBoost, el.glB * glowBoost
+                    gR, gG, gB, 0.92f,
+                    gR * glowBoost, gG * glowBoost, gB * glowBoost
+                )
+                drawFromMatrix(
+                    palmMatrix, ringMesh, 0f, 0.055f, -0.066f,
+                    -36f, -t * 210f * side, side * 24f,
+                    0.118f, 0.12f, 0.118f,
+                    trimR, trimG, trimB, 0.65f,
+                    gR * 0.55f, gG * 0.55f, gB * 0.55f
                 )
             }
             curToonStyle = -1f
@@ -1416,8 +1487,8 @@ class AetherRenderer(
                 camPos[0] + fwdX * 1.05f, camPos[1] - 0.08f, camPos[2] + fwdZ * 1.05f,
                 90f, yawDeg, t * 140f,
                 0.72f, 0.42f, 0.72f,
-                el.glGlowR, el.glGlowG, el.glGlowB, 0.68f,
-                el.glR * 0.85f, el.glG * 0.85f, el.glB * 0.85f
+                gR, gG, gB, 0.68f,
+                gR * 0.85f, gG * 0.85f, gB * 0.85f
             )
             drawMeshEuler(
                 ringMesh,
@@ -1425,7 +1496,7 @@ class AetherRenderer(
                 90f, yawDeg, -t * 190f,
                 0.48f, 0.36f, 0.48f,
                 1f, 0.98f, 0.92f, 0.44f,
-                el.glGlowR, el.glGlowG, el.glGlowB
+                gR, gG, gB
             )
             curToonStyle = -1f
         }

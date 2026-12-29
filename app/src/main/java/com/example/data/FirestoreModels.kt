@@ -27,6 +27,9 @@ data class BenderProfile(
     val wins: Long = 0L,
     val losses: Long = 0L,
     val publicProfile: Boolean = true,
+    val robeStyle: String = "INDIGO",
+    val handGlowStyle: String = "ELEMENTAL",
+    val activeTitle: String = "INITIATE",
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null,
 ) {
