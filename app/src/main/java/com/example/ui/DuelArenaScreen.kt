@@ -1,5 +1,7 @@
 package com.example.ui
 
+import android.os.Handler
+import android.os.Looper
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
@@ -10,6 +12,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -17,16 +20,19 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ExitToApp
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
+import androidx.compose.material.icons.filled.Air
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.FlashOn
@@ -34,8 +40,10 @@ import androidx.compose.material.icons.filled.FlightLand
 import androidx.compose.material.icons.filled.FlightTakeoff
 import androidx.compose.material.icons.filled.Replay
 import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.Terrain
 import androidx.compose.material.icons.filled.Videocam
-import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.material.icons.filled.WaterDrop
+import androidx.compose.material.icons.filled.Whatshot
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -55,25 +63,35 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.example.R
 import com.example.data.LiveDuelState
+import com.example.game.CombatGrading
 import com.example.game.DuelSimulation
 import com.example.game.DuelSurfaceView
 import com.example.game.ElementStatus
+import com.example.game.ElementType
+import com.example.game.ElementUltimateMeta
 import com.example.game.HudSnapshot
 import com.example.game.JoystickUiState
 import com.example.game.LocalSyncPacket
+import com.example.game.ScreenDamagePop
 import com.example.game.SoundAndHaptics
 import com.example.ui.theme.AetherGold
 import com.example.ui.theme.BasaltSurface
@@ -98,8 +116,10 @@ fun DuelArenaScreen(
 ) {
     BackHandler { onExitToLobby() }
     val context = LocalContext.current
+    val mainHandler = remember { Handler(Looper.getMainLooper()) }
     var hud by remember(config.duelId) { mutableStateOf(HudSnapshot()) }
     var joystick by remember(config.duelId) { mutableStateOf(JoystickUiState()) }
+    var damagePops by remember(config.duelId) { mutableStateOf<List<ScreenDamagePop>>(emptyList()) }
     var muted by remember { mutableStateOf(false) }
 
     val sound = remember(config.duelId) { SoundAndHaptics(context) }
@@ -125,14 +145,24 @@ fun DuelArenaScreen(
     }
 
     DisposableEffect(config.duelId) {
-        onDispose { sound.release() }
+        onDispose {
+            mainHandler.removeCallbacksAndMessages(null)
+            sound.release()
+        }
     }
 
     Box(modifier = Modifier.fillMaxSize().background(ObsidianVoid)) {
         // Full-bleed 60 FPS OpenGL ES 3.0 Arena
         AndroidView(
             factory = { ctx ->
-                DuelSurfaceView(ctx, sim) { state -> joystick = state }
+                DuelSurfaceView(
+                    context = ctx,
+                    sim = sim,
+                    onJoystickUpdate = { state -> joystick = state },
+                    onDamagePops = { pops ->
+                        mainHandler.post { damagePops = pops }
+                    },
+                )
             },
             modifier = Modifier.fillMaxSize().testTag("gl_arena_surface"),
         )
@@ -218,6 +248,43 @@ fun DuelArenaScreen(
                         }
                     )
             )
+        }
+
+        // Projected Floating 3D Damage & Reward Numbers
+        if (damagePops.isNotEmpty() && !hud.matchEnded) {
+            BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                val density = LocalDensity.current
+                val widthPx = with(density) { maxWidth.toPx() }
+                val heightPx = with(density) { maxHeight.toPx() }
+                damagePops.forEach { pop ->
+                    val xPx = (pop.xFrac * widthPx).toInt()
+                    val yPx = (pop.yFrac * heightPx).toInt()
+                    val alpha = pop.alpha.coerceIn(0f, 1f)
+                    Text(
+                        text = pop.text,
+                        style = (if (pop.isBig) MaterialTheme.typography.headlineSmall else MaterialTheme.typography.titleMedium).copy(
+                            fontWeight = FontWeight.Black,
+                            letterSpacing = 0.6.sp,
+                            shadow = Shadow(
+                                color = Color.Black.copy(alpha = 0.92f * alpha),
+                                offset = Offset(2f, 3f),
+                                blurRadius = 6f,
+                            ),
+                        ),
+                        color = pop.color.copy(alpha = alpha),
+                        maxLines = 1,
+                        modifier = Modifier
+                            .offset { IntOffset(xPx, yPx) }
+                            .layout { measurable, constraints ->
+                                val placeable = measurable.measure(constraints)
+                                layout(0, 0) {
+                                    placeable.place(-placeable.width / 2, -placeable.height / 2)
+                                }
+                            }
+                            .scale(pop.scale),
+                    )
+                }
+            }
         }
 
         // Top HUD Overlay
@@ -355,6 +422,61 @@ fun DuelArenaScreen(
             }
         }
 
+        // Live Anime Combo Grade Badge (C / B / A / S / SS)
+        val gradeColor = CombatGrading.rankColor(hud.comboGrade)
+        AnimatedVisibility(
+            visible = hud.comboCount >= 2 && !hud.matchEnded,
+            enter = fadeIn() + scaleIn(initialScale = 0.78f),
+            exit = fadeOut(),
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .windowInsetsPadding(WindowInsets.safeDrawing)
+                .padding(top = 78.dp, end = 16.dp)
+                .testTag("combo_grade_badge"),
+        ) {
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = ObsidianVoid.copy(alpha = 0.80f),
+                border = BorderStroke(1.5.dp, gradeColor.copy(alpha = 0.90f)),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+                ) {
+                    Column(horizontalAlignment = Alignment.End) {
+                        Text(
+                            text = "${hud.comboCount} HIT",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = TextPrimary,
+                            fontWeight = FontWeight.Black,
+                            letterSpacing = 1.sp,
+                        )
+                        Text(
+                            text = "COMBO",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = TextMuted,
+                            fontSize = 9.sp,
+                            letterSpacing = 1.2.sp,
+                        )
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = gradeColor.copy(alpha = 0.22f),
+                        border = BorderStroke(1.dp, gradeColor),
+                    ) {
+                        Text(
+                            text = hud.comboGrade,
+                            style = MaterialTheme.typography.titleLarge,
+                            color = gradeColor,
+                            fontWeight = FontWeight.Black,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 1.dp),
+                        )
+                    }
+                }
+            }
+        }
+
         // Clean Minimal Icon-Only Edge Controls (No Bottom Hint Text)
         if (!hud.matchEnded) {
             Row(
@@ -408,17 +530,17 @@ fun DuelArenaScreen(
                             )
                         }
                     }
-                    // Chargeable Avatar State / Element Ultimate Button
-                    val ultReady = hud.avatarCharge >= 0.999f || hud.avatarActive
+                    // Chargeable Avatar State Button
+                    val avatarReady = hud.avatarCharge >= 0.999f || hud.avatarActive
                     Surface(
                         onClick = { if (hud.avatarCharge >= 0.999f) sim.queueAvatarState() },
                         shape = RoundedCornerShape(12.dp),
                         color = when {
                             hud.avatarActive -> AetherGold
-                            ultReady -> AetherGold.copy(alpha = 0.90f)
+                            avatarReady -> AetherGold.copy(alpha = 0.90f)
                             else -> ObsidianVoid.copy(alpha = 0.66f)
                         },
-                        border = BorderStroke(1.5.dp, if (ultReady) Color.White.copy(alpha = 0.92f) else StoneBorder),
+                        border = BorderStroke(1.5.dp, if (avatarReady) Color.White.copy(alpha = 0.92f) else StoneBorder),
                         modifier = Modifier
                             .size(48.dp)
                             .testTag("avatar_state_button"),
@@ -432,17 +554,61 @@ fun DuelArenaScreen(
                                 Icons.Filled.AutoAwesome,
                                 contentDescription = if (hud.avatarActive) {
                                     "Avatar state active"
-                                } else if (ultReady) {
+                                } else if (avatarReady) {
                                     "Activate Avatar state"
                                 } else {
                                     "Avatar state charging ${(hud.avatarCharge * 100).toInt()} percent"
                                 },
-                                tint = if (ultReady) ObsidianVoid else AetherGold,
+                                tint = if (avatarReady) ObsidianVoid else AetherGold,
                                 modifier = Modifier.size(22.dp),
                             )
                             LinearProgressIndicator(
                                 progress = { if (hud.avatarActive) 1f else hud.avatarCharge.coerceIn(0f, 1f) },
-                                color = if (ultReady) ObsidianVoid else AetherGold,
+                                color = if (avatarReady) ObsidianVoid else AetherGold,
+                                trackColor = if (avatarReady) ObsidianVoid.copy(alpha = 0.25f) else BasaltSurfaceElevated,
+                                modifier = Modifier.fillMaxWidth().height(3.dp).clip(RoundedCornerShape(99.dp)),
+                            )
+                        }
+                    }
+                    // Dedicated Elemental Ultimate Attack Button
+                    val ultMeta = ElementUltimateMeta.forElement(config.playerElement)
+                    val ultReady = hud.ultimateCharge >= 0.999f
+                    val ultIcon = when (config.playerElement) {
+                        ElementType.FIRE -> Icons.Filled.Whatshot
+                        ElementType.WATER -> Icons.Filled.WaterDrop
+                        ElementType.EARTH -> Icons.Filled.Terrain
+                        ElementType.AIR -> Icons.Filled.Air
+                    }
+                    Surface(
+                        onClick = { if (ultReady) sim.queueUltimate() },
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (ultReady) config.playerElement.primaryColor.copy(alpha = 0.92f) else ObsidianVoid.copy(alpha = 0.66f),
+                        border = BorderStroke(
+                            1.5.dp,
+                            if (ultReady) Color.White.copy(alpha = 0.94f) else config.playerElement.glowColor.copy(alpha = 0.55f),
+                        ),
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("ultimate_attack_button"),
+                    ) {
+                        Column(
+                            modifier = Modifier.fillMaxSize().padding(horizontal = 6.dp, vertical = 6.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Icon(
+                                imageVector = ultIcon,
+                                contentDescription = if (ultReady) {
+                                    "Unleash ${ultMeta.title}"
+                                } else {
+                                    "${ultMeta.title} charging ${(hud.ultimateCharge * 100).toInt()} percent"
+                                },
+                                tint = if (ultReady) ObsidianVoid else config.playerElement.glowColor,
+                                modifier = Modifier.size(22.dp),
+                            )
+                            LinearProgressIndicator(
+                                progress = { hud.ultimateCharge.coerceIn(0f, 1f) },
+                                color = if (ultReady) ObsidianVoid else config.playerElement.glowColor,
                                 trackColor = if (ultReady) ObsidianVoid.copy(alpha = 0.25f) else BasaltSurfaceElevated,
                                 modifier = Modifier.fillMaxWidth().height(3.dp).clip(RoundedCornerShape(99.dp)),
                             )
@@ -472,44 +638,103 @@ fun DuelArenaScreen(
             KanjiSlashOverlay(cutIn = hud.cutIn)
         }
 
-        // Victory / Defeat Match Summary Overlay
+        // Victory / Defeat Match Summary Overlay with Rank Stamp & Expanded Stats
         AnimatedVisibility(
             visible = hud.matchEnded,
             enter = fadeIn() + scaleIn(initialScale = 0.92f),
             modifier = Modifier.align(Alignment.Center),
         ) {
+            val rankColor = CombatGrading.rankColor(hud.matchRank)
             Surface(
                 shape = RoundedCornerShape(24.dp),
                 color = BasaltSurface.copy(alpha = 0.94f),
                 border = BorderStroke(2.dp, if (hud.playerWon) AetherGold else HealthDanger),
-                modifier = Modifier.width(380.dp),
+                modifier = Modifier
+                    .fillMaxWidth(0.88f)
+                    .widthIn(max = 440.dp)
+                    .padding(horizontal = 16.dp),
             ) {
                 Column(
-                    modifier = Modifier.padding(24.dp),
+                    modifier = Modifier.padding(22.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    Text(
-                        text = if (hud.playerWon) "VICTORY" else "DEFEAT",
-                        style = MaterialTheme.typography.displayMedium,
-                        color = if (hud.playerWon) AetherGold else HealthDanger,
-                        letterSpacing = 3.sp,
-                    )
-                    Text(
-                        text = "+${hud.xpEarned} ${config.playerElement.displayName} XP earned",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = config.playerElement.glowColor,
-                        fontWeight = FontWeight.Bold,
-                    )
-
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceEvenly,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        StatBadge("CLASHES", "${hud.clashCount}")
-                        StatBadge("REACTIONS", "${hud.reactionCount}")
-                        StatBadge("REFLECTS", "${hud.reflectCount}")
-                        StatBadge("TIME", formatTimer(hud.matchTimeSec))
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = if (hud.playerWon) "VICTORY" else "DEFEAT",
+                                style = MaterialTheme.typography.displaySmall,
+                                color = if (hud.playerWon) AetherGold else HealthDanger,
+                                fontWeight = FontWeight.Black,
+                                letterSpacing = 3.sp,
+                            )
+                            Text(
+                                text = "+${hud.xpEarned} ${config.playerElement.displayName} XP earned",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = config.playerElement.glowColor,
+                                fontWeight = FontWeight.Bold,
+                            )
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = rankColor.copy(alpha = 0.16f),
+                            border = BorderStroke(2.dp, rankColor),
+                            modifier = Modifier.testTag("match_rank_stamp"),
+                        ) {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+                            ) {
+                                Text(
+                                    text = "RANK",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = rankColor.copy(alpha = 0.85f),
+                                    fontSize = 9.sp,
+                                    letterSpacing = 1.5.sp,
+                                )
+                                Text(
+                                    text = hud.matchRank,
+                                    style = MaterialTheme.typography.headlineMedium,
+                                    color = rankColor,
+                                    fontWeight = FontWeight.Black,
+                                )
+                            }
+                        }
+                    }
+
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = ObsidianVoid.copy(alpha = 0.45f),
+                        border = BorderStroke(1.dp, StoneBorder.copy(alpha = 0.65f)),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceEvenly,
+                            ) {
+                                StatBadge("DAMAGE", "${hud.damageDealt}")
+                                StatBadge("REACTIONS", "${hud.reactionCount}")
+                                StatBadge("CLASHES", "${hud.clashCount}")
+                                StatBadge("REFLECTS", "${hud.reflectCount}")
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceEvenly,
+                            ) {
+                                StatBadge("MAX COMBO", "${hud.maxCombo}")
+                                StatBadge("PROPS", "${hud.propsBroken}")
+                                StatBadge("ULTS", "${hud.ultimatesUsed}")
+                                StatBadge("TIME", formatTimer(hud.matchTimeSec))
+                            }
+                        }
                     }
 
                     Row(

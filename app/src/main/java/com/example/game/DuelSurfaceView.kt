@@ -32,9 +32,10 @@ class DuelSurfaceView(
     context: Context,
     private val sim: DuelSimulation,
     private val onJoystickUpdate: (JoystickUiState) -> Unit = {},
+    onDamagePops: (List<ScreenDamagePop>) -> Unit = {},
 ) : GLSurfaceView(context) {
 
-    private val renderer = AetherRenderer(sim)
+    private val renderer = AetherRenderer(sim, onDamagePops)
     private val handler = Handler(Looper.getMainLooper())
 
     // Left pointer tracking (movement + flick dash)
@@ -185,6 +186,7 @@ class DuelSurfaceView(
                 KeyEvent.KEYCODE_C -> sim.toggleCameraMode()
                 KeyEvent.KEYCODE_V -> sim.queueFlightToggle()
                 KeyEvent.KEYCODE_X -> sim.queueAvatarState()
+                KeyEvent.KEYCODE_U -> sim.queueUltimate()
             }
         }
         return true

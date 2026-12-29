@@ -196,6 +196,225 @@ object MeshBuffers {
         return uploadPosNormal(v.toFloatArray())
     }
 
+    /**
+     * Thick undulating curved flame wall curtain (X in [-0.5, 0.5], Y in [-0.5, 0.5]) with sculpted
+     * jagged flame crest peaks along the top and a broad grounded base — zero flat stick seam.
+     */
+    fun buildFlameCurtain(cols: Int = 20, rows: Int = 7): MeshHandle {
+        val v = mutableListOf<Float>()
+        fun profileY(u: Float, rowFrac: Float): Float {
+            val edge = 1f - kotlin.math.abs(u * 2f - 1f)
+            val arch = 0.62f + 0.38f * sin(edge * (PI.toFloat() * 0.5f))
+            val tongue = 0.16f * sin(u * 18.8f) + 0.11f * cos(u * 31.4f + 0.8f) + 0.06f * sin(u * 44.0f)
+            val maxH = (arch + tongue * (0.35f + 0.65f * edge)).coerceIn(0.45f, 1.08f)
+            return -0.5f + rowFrac * maxH
+        }
+        fun bowZ(u: Float, rowFrac: Float): Float {
+            val xNorm = u * 2f - 1f
+            val curve = (1f - xNorm * xNorm) * 0.18f
+            val wave = sin(u * 15.7f + rowFrac * 4.2f) * 0.07f * rowFrac
+            return curve + wave
+        }
+        fun thicknessZ(u: Float, rowFrac: Float): Float {
+            val edge = (1f - kotlin.math.abs(u * 2f - 1f)).coerceIn(0.15f, 1f)
+            return (0.22f * (1f - rowFrac * 0.82f) + 0.025f) * edge
+        }
+
+        // Front & back faces
+        for (i in 0 until cols) {
+            val u0 = i.toFloat() / cols
+            val u1 = (i + 1).toFloat() / cols
+            val x0 = u0 - 0.5f
+            val x1 = u1 - 0.5f
+            for (j in 0 until rows) {
+                val r0 = j.toFloat() / rows
+                val r1 = (j + 1).toFloat() / rows
+
+                val y00 = profileY(u0, r0); val y10 = profileY(u1, r0)
+                val y01 = profileY(u0, r1); val y11 = profileY(u1, r1)
+                val cz00 = bowZ(u0, r0); val cz10 = bowZ(u1, r0)
+                val cz01 = bowZ(u0, r1); val cz11 = bowZ(u1, r1)
+                val t00 = thicknessZ(u0, r0); val t10 = thicknessZ(u1, r0)
+                val t01 = thicknessZ(u0, r1); val t11 = thicknessZ(u1, r1)
+
+                val nX = (u0 + u1 - 1f) * 0.35f
+                val nY = r0 * 0.25f
+                val nfLen = sqrt(nX * nX + nY * nY + 1f)
+                val fnx = nX / nfLen; val fny = nY / nfLen; val fnz = 1f / nfLen
+
+                // Front (+Z)
+                pushVert(v, x0, y00, cz00 + t00, fnx, fny, fnz)
+                pushVert(v, x1, y10, cz10 + t10, fnx, fny, fnz)
+                pushVert(v, x1, y11, cz11 + t11, fnx, fny, fnz)
+                pushVert(v, x0, y00, cz00 + t00, fnx, fny, fnz)
+                pushVert(v, x1, y11, cz11 + t11, fnx, fny, fnz)
+                pushVert(v, x0, y01, cz01 + t01, fnx, fny, fnz)
+
+                // Back (-Z)
+                pushVert(v, x1, y10, cz10 - t10, fnx, fny, -fnz)
+                pushVert(v, x0, y00, cz00 - t00, fnx, fny, -fnz)
+                pushVert(v, x0, y01, cz01 - t01, fnx, fny, -fnz)
+                pushVert(v, x1, y10, cz10 - t10, fnx, fny, -fnz)
+                pushVert(v, x0, y01, cz01 - t01, fnx, fny, -fnz)
+                pushVert(v, x1, y11, cz11 - t11, fnx, fny, -fnz)
+            }
+        }
+        return uploadPosNormal(v.toFloatArray())
+    }
+
+    /**
+     * Craggy, flat-faceted basalt/granite rock monolith slab (Y in [-0.5, 0.5]) with a broad rooted
+     * base that flares into the floor, stepped tectonic ledges, and jagged sheared upper cliff crest.
+     */
+    fun buildRockSlab(segments: Int = 7): MeshHandle {
+        val v = mutableListOf<Float>()
+        val rings = floatArrayOf(-0.50f, -0.18f, 0.16f, 0.40f)
+        val radiiScale = floatArrayOf(1.18f, 1.02f, 0.86f, 0.60f)
+        val step = (2.0 * PI / segments).toFloat()
+
+        fun ringPt(ringIdx: Int, segIdx: Int): FloatArray {
+            val s = segIdx % segments
+            val ang = s * step
+            val crag = 0.84f + 0.24f * sin(s * 2.7f + ringIdx * 1.9f) + 0.12f * cos(s * 4.3f - ringIdx * 1.1f)
+            val rx = cos(ang) * radiiScale[ringIdx] * crag * 0.62f
+            val rz = sin(ang) * radiiScale[ringIdx] * crag * 0.44f
+            val ry = rings[ringIdx] + (if (ringIdx >= 2) 0.08f * sin(s * 3.1f + ringIdx) else 0f)
+            return floatArrayOf(rx, ry, rz)
+        }
+
+        fun pushTriFlat(a: FloatArray, b: FloatArray, c: FloatArray) {
+            val ux = b[0] - a[0]; val uy = b[1] - a[1]; val uz = b[2] - a[2]
+            val vx = c[0] - a[0]; val vy = c[1] - a[1]; val vz = c[2] - a[2]
+            var nx = uy * vz - uz * vy
+            var ny = uz * vx - ux * vz
+            var nz = ux * vy - uy * vx
+            val len = sqrt(nx * nx + ny * ny + nz * nz).coerceAtLeast(0.0001f)
+            nx /= len; ny /= len; nz /= len
+            pushVert(v, a[0], a[1], a[2], nx, ny, nz)
+            pushVert(v, b[0], b[1], b[2], nx, ny, nz)
+            pushVert(v, c[0], c[1], c[2], nx, ny, nz)
+        }
+
+        for (r in 0 until rings.size - 1) {
+            for (s in 0 until segments) {
+                val p00 = ringPt(r, s)
+                val p10 = ringPt(r, s + 1)
+                val p11 = ringPt(r + 1, s + 1)
+                val p01 = ringPt(r + 1, s)
+                // Outward CCW flat-shaded rock facets!
+                pushTriFlat(p00, p11, p10)
+                pushTriFlat(p00, p01, p11)
+            }
+        }
+        // Jagged sheared ridge top cap (+Y outward)
+        val apex = floatArrayOf(0.05f, 0.50f, -0.04f)
+        for (s in 0 until segments) {
+            val a = ringPt(rings.size - 1, s)
+            val b = ringPt(rings.size - 1, s + 1)
+            pushTriFlat(a, apex, b)
+        }
+        // Bottom cap (-Y outward)
+        val base = floatArrayOf(0f, -0.5f, 0f)
+        for (s in 0 until segments) {
+            val a = ringPt(0, s)
+            val b = ringPt(0, s + 1)
+            pushTriFlat(base, a, b)
+        }
+        return uploadPosNormal(v.toFloatArray())
+    }
+
+    /**
+     * Fused sharp crystalline glacial ice shard wall chunk (Y in [-0.5, 0.5]) with crisp flat
+     * cleavage planes, flared frozen skirt base, and razor-edged diagonal crystal apex.
+     */
+    fun buildIceGlacierShard(segments: Int = 5): MeshHandle {
+        val v = mutableListOf<Float>()
+        val step = (2.0 * PI / segments).toFloat()
+
+        fun pushTriFlat(a: FloatArray, b: FloatArray, c: FloatArray) {
+            val ux = b[0] - a[0]; val uy = b[1] - a[1]; val uz = b[2] - a[2]
+            val vx = c[0] - a[0]; val vy = c[1] - a[1]; val vz = c[2] - a[2]
+            var nx = uy * vz - uz * vy
+            var ny = uz * vx - ux * vz
+            var nz = ux * vy - uy * vx
+            val len = sqrt(nx * nx + ny * ny + nz * nz).coerceAtLeast(0.0001f)
+            nx /= len; ny /= len; nz /= len
+            pushVert(v, a[0], a[1], a[2], nx, ny, nz)
+            pushVert(v, b[0], b[1], b[2], nx, ny, nz)
+            pushVert(v, c[0], c[1], c[2], nx, ny, nz)
+        }
+
+        val botPts = Array(segments) { s ->
+            val a = s * step
+            val sx = if (s % 2 == 0) 0.72f else 0.58f
+            val sz = if (s % 2 == 0) 0.44f else 0.36f
+            floatArrayOf(cos(a) * sx, -0.50f, sin(a) * sz)
+        }
+        val midPts = Array(segments) { s ->
+            val a = s * step + 0.16f
+            val sx = if (s % 2 == 0) 0.56f else 0.46f
+            val sz = if (s % 2 == 0) 0.32f else 0.25f
+            val my = 0.08f + 0.14f * sin(s * 2.4f)
+            floatArrayOf(cos(a) * sx, my, sin(a) * sz - 0.08f)
+        }
+        val apex = floatArrayOf(0.08f, 0.50f, -0.18f) // dramatic forward-jutting glacier blade peak!
+        val base = floatArrayOf(0f, -0.50f, 0f)
+
+        for (s in 0 until segments) {
+            val n = (s + 1) % segments
+            // Outward CCW winding
+            pushTriFlat(botPts[s], midPts[n], botPts[n])
+            pushTriFlat(botPts[s], midPts[s], midPts[n])
+            pushTriFlat(midPts[s], apex, midPts[n])
+            pushTriFlat(base, botPts[s], botPts[n])
+        }
+        return uploadPosNormal(v.toFloatArray())
+    }
+
+    /**
+     * Sweeping curved crescent wind-shear sheet for layered cyclone/gale barriers.
+     */
+    fun buildWindRibbonWall(cols: Int = 18, rows: Int = 4): MeshHandle {
+        val v = mutableListOf<Float>()
+        for (i in 0 until cols) {
+            val u0 = i.toFloat() / cols
+            val u1 = (i + 1).toFloat() / cols
+            val a0 = (u0 - 0.5f) * 2.5f
+            val a1 = (u1 - 0.5f) * 2.5f
+            for (j in 0 until rows) {
+                val r0 = j.toFloat() / rows
+                val r1 = (j + 1).toFloat() / rows
+                val rad0 = 0.72f + 0.18f * sin(r0 * PI.toFloat())
+                val rad1 = 0.72f + 0.18f * sin(r1 * PI.toFloat())
+                val twist0 = r0 * 0.48f
+                val twist1 = r1 * 0.48f
+                val x00 = sin(a0 + twist0) * rad0; val z00 = cos(a0 + twist0) * 0.36f
+                val x10 = sin(a1 + twist0) * rad0; val z10 = cos(a1 + twist0) * 0.36f
+                val x01 = sin(a0 + twist1) * rad1; val z01 = cos(a0 + twist1) * 0.36f
+                val x11 = sin(a1 + twist1) * rad1; val z11 = cos(a1 + twist1) * 0.36f
+                val y0 = r0 - 0.5f
+                val y1 = r1 - 0.5f
+                val nx = sin((a0 + a1) * 0.5f) * 0.5f
+                val nz = cos((a0 + a1) * 0.5f) * 0.85f
+                // Front
+                pushVert(v, x00, y0, z00, nx, 0.1f, nz)
+                pushVert(v, x10, y0, z10, nx, 0.1f, nz)
+                pushVert(v, x11, y1, z11, nx, 0.1f, nz)
+                pushVert(v, x00, y0, z00, nx, 0.1f, nz)
+                pushVert(v, x11, y1, z11, nx, 0.1f, nz)
+                pushVert(v, x01, y1, z01, nx, 0.1f, nz)
+                // Back
+                pushVert(v, x10, y0, z10, -nx, 0.1f, -nz)
+                pushVert(v, x00, y0, z00, -nx, 0.1f, -nz)
+                pushVert(v, x01, y1, z01, -nx, 0.1f, -nz)
+                pushVert(v, x10, y0, z10, -nx, 0.1f, -nz)
+                pushVert(v, x01, y1, z01, -nx, 0.1f, -nz)
+                pushVert(v, x11, y1, z11, -nx, 0.1f, -nz)
+            }
+        }
+        return uploadPosNormal(v.toFloatArray())
+    }
+
     /** Tapered rounded segment (forearm/bracer/finger) aligned along +Z from -0.5 to +0.5. */
     fun buildTaperedLimb(baseR: Float = 0.58f, tipR: Float = 0.42f, segments: Int = 12): MeshHandle {
         val v = mutableListOf<Float>()

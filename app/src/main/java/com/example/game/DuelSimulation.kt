@@ -103,6 +103,13 @@ data class HudSnapshot(
     val practiceHits: Int = 0,
     val cutIn: CutInBanner? = null,
     val reactionCount: Int = 0,
+    val ultimateCharge: Float = 0f,
+    val maxCombo: Int = 0,
+    val comboGrade: String = "C",
+    val propsBroken: Int = 0,
+    val damageDealt: Int = 0,
+    val ultimatesUsed: Int = 0,
+    val matchRank: String = "C",
 )
 
 class PracticeDummy(
@@ -153,6 +160,9 @@ class DuelSimulation(
         const val MAX_BARRIERS = 8
         const val MAX_SHOCKWAVES = 12
         const val MAX_PARTICLES = 320
+        const val MAX_DECALS = 28
+        const val MAX_ULTIMATES = 4
+        const val MAX_DAMAGE_POPS = 16
         const val MAX_HP = 100
         const val MOVE_SPEED = 7.4f
         const val DASH_SPEED = 20.5f
@@ -163,6 +173,10 @@ class DuelSimulation(
     val barriers = Array(MAX_BARRIERS) { BarrierSlot() }
     val shockwaves = Array(MAX_SHOCKWAVES) { ShockwaveSlot() }
     val particles = Array(MAX_PARTICLES) { ParticleSlot() }
+    val decals = Array(MAX_DECALS) { GroundDecalSlot() }
+    val ultimates = Array(MAX_ULTIMATES) { UltimateSlot() }
+    val damagePops = Array(MAX_DAMAGE_POPS) { DamagePopSlot() }
+    val props: Array<DestructiblePropSlot> = buildDestructibleProps()
 
     // Actor positions (zero-GC FloatArray(3))
     val playerPos = floatArrayOf(0f, 0f, if (isPvp && !isHost) -10.5f else 10.5f)
@@ -201,6 +215,7 @@ class DuelSimulation(
     var playerAvatarCharge = 0f
     var playerAvatarTimer = 0f
     val playerAvatarActive: Boolean get() = playerAvatarTimer > 0f
+    var playerUltimateCharge = if (isPractice) 0.72f else 0.25f
     var oppAvatarCharge = 0f
     var oppAvatarTimer = 0f
     val oppAvatarActive: Boolean get() = oppAvatarTimer > 0f
@@ -212,6 +227,9 @@ class DuelSimulation(
     private var cutInTimer = 0f
     private var cutInSeq = 0L
     var reactionCount = 0
+    var maxCombo = 0
+    var propsBroken = 0
+    var ultimatesUsed = 0
     var fovKick = 0f
     val dynamicLightPos = floatArrayOf(0f, 3.5f, 0f)
     val dynamicLightColor = floatArrayOf(1f, 0.72f, 0.32f)
@@ -349,6 +367,24 @@ class DuelSimulation(
         }
     }
 
+    fun queueUltimate() {
+        synchronized(pendingLock) {
+            pendingActions.add { triggerPlayerUltimate() }
+        }
+    }
+
+    private fun triggerPlayerUltimate() {
+        if (matchEnded || playerUltimateCharge < 1f) return
+        playerUltimateCharge = 0f
+        ultimatesUsed++
+        gesturesUsed++
+        playerStance = BenderStance.SWEEP
+        playerAnimTimer = 0.55f
+        val aim = computePlayerAim()
+        spawnUltimate(fromPlayer = true, element = playerElement, origin = playerPos, dirX = aim[0], dirZ = aim[2])
+        emitHud(force = true)
+    }
+
     private fun triggerPlayerAvatarState() {
         if (matchEnded || playerAvatarActive || playerAvatarCharge < 1f) return
         playerAvatarCharge = 0f
@@ -364,20 +400,19 @@ class DuelSimulation(
         hitstopTimer = 0.065f
         screenShake = 0.78f
         soundAndHaptics?.playAvatarState()
-        val elKanji = when (playerElement) {
-            ElementType.FIRE -> "炎"
-            ElementType.WATER -> "水"
-            ElementType.EARTH -> "地"
-            ElementType.AIR -> "風"
-        }
+        // Auto-unleash signature Elemental Ultimate (Flame Dragon / Water Dragon / Meteor / Typhoon)!
+        val aim = computePlayerAim()
+        ultimatesUsed++
+        spawnUltimate(fromPlayer = true, element = playerElement, origin = playerPos, dirX = aim[0], dirZ = aim[2], triggerBanner = false)
+        val elKanji = ElementUltimateMeta.forElement(playerElement).kanji
         triggerCutIn(
             kanji = elKanji,
             title = "AVATAR STATE",
-            subtitle = "${playerElement.displayName.uppercase()} ASCENDANT",
+            subtitle = ElementUltimateMeta.forElement(playerElement).title,
             color = androidx.compose.ui.graphics.Color(1.0f, 0.86f, 0.30f),
             isUltimate = true,
-            durationSec = 1.12f,
-            slowMoSec = 0.62f,
+            durationSec = 1.18f,
+            slowMoSec = 0.65f,
         )
         setDynamicGlow(playerPos[0], playerPos[1] + 1.8f, playerPos[2], 1.0f, 0.88f, 0.36f, 7.2f)
         sendSyncPacket(SpellAction.SHOCKWAVE)
@@ -499,6 +534,7 @@ class DuelSimulation(
             setDynamicGlow(playerPos[0], playerPos[1] + 1.8f, playerPos[2], 1.0f, 0.86f, 0.34f, 4.8f)
         } else if (!matchEnded) {
             playerAvatarCharge = (playerAvatarCharge + dt * if (isPractice) 0.095f else 0.032f).coerceAtMost(1f)
+            playerUltimateCharge = (playerUltimateCharge + dt * if (isPractice) 0.14f else 0.048f).coerceAtMost(1f)
             if (isPractice) playerFlightEnergy = (playerFlightEnergy + dt * 0.35f).coerceAtMost(1f)
             if (dynamicLightIntensity <= 1.5f) {
                 dynamicLightPos[0] = playerPos[0] * 0.5f + oppPos[0] * 0.5f
@@ -569,6 +605,10 @@ class DuelSimulation(
 
         updateBarriers(dt)
         updateProjectiles(dt)
+        updateUltimates(dt)
+        updateProps(dt)
+        updateDecals(dt)
+        updateDamagePops(dt)
         updateShockwaves(dt)
         updateParticles(dt)
         spawnAmbientArenaParticles(dt)
@@ -761,10 +801,12 @@ class DuelSimulation(
             clearEnemyProjectilesNear(oppPos[0], oppPos[2], 6.5f, fromPlayer = false)
             triggerShockwave(false, opponentElement, oppPos, isUltimate = true)
             soundAndHaptics?.playAvatarState()
+            spawnUltimate(fromPlayer = false, element = opponentElement, origin = oppPos, dirX = dirToPx, dirZ = dirToPz, triggerBanner = false)
+            val meta = ElementUltimateMeta.forElement(opponentElement)
             triggerCutIn(
-                kanji = "覇",
+                kanji = meta.kanji,
                 title = "RIVAL SURGE",
-                subtitle = "${opponentElement.displayName.uppercase()} UNLEASHED",
+                subtitle = meta.title,
                 color = opponentElement.glowColor,
                 isUltimate = true,
                 durationSec = 1.0f,
@@ -1127,6 +1169,7 @@ class DuelSimulation(
         navDirty = true
 
         soundAndHaptics?.playWallRaise()
+        spawnGroundDecal(slot.x, slot.z, element, radius = 2.4f, isBig = true)
         spawnBurst(slot.x, slot.y + 0.5f, slot.z, element, 16, 6.5f)
     }
 
@@ -1156,6 +1199,16 @@ class DuelSimulation(
             }
         }
 
+        // Shatter nearby destructible temple props!
+        for (i in props.indices) {
+            val pr = props[i]
+            if (pr.destroyed) continue
+            if (hypot(pr.x - origin[0], pr.z - origin[2]) <= radiusMax * 0.92f) {
+                damageProp(pr, if (isUltimate) 99f else 36f, element, fromPlayer)
+            }
+        }
+        spawnGroundDecal(origin[0], origin[2], element, if (isUltimate) 4.4f else 2.8f, isBig = isUltimate)
+
         // Knockback & damage opposing actor if within shockwave radius
         val targetPos = if (fromPlayer) oppPos else playerPos
         val targetVel = if (fromPlayer) oppVel else playerVel
@@ -1180,6 +1233,7 @@ class DuelSimulation(
     private fun shatterBarrier(b: BarrierSlot) {
         b.active = false
         navDirty = true
+        spawnGroundDecal(b.x, b.z, b.element, 2.2f, isBig = false)
         spawnBurst(b.x, b.y + 1.3f, b.z, b.element, 24, 9.5f, gravity = -12f)
         screenShake = (screenShake + 0.25f).coerceAtMost(0.75f)
     }
@@ -1260,10 +1314,31 @@ class DuelSimulation(
                 spawnBurst(p.x, p.y, p.z, p.element, 12, 7f)
                 if (p.isArc || p.reflected) {
                     spawnShockwaveRing(p.x, p.y, p.z, p.element, 3.6f, false)
+                    spawnGroundDecal(p.x, p.z, p.element, 1.9f, isBig = false)
+                } else {
+                    spawnGroundDecal(p.x, p.z, p.element, 1.25f, isBig = false)
                 }
                 p.active = false
                 continue
             }
+
+            // Hit destructible temple props (lanterns, braziers, ceramic spirit urns)!
+            var hitProp = false
+            for (pi in props.indices) {
+                val pr = props[pi]
+                if (pr.destroyed) continue
+                if (hypot(p.x - pr.x, p.z - pr.z) <= pr.radius + p.radius &&
+                    p.y <= pr.y + pr.height + 0.35f &&
+                    p.y >= pr.y - 0.3f
+                ) {
+                    damageProp(pr, p.damage.toFloat(), p.element, p.fromPlayer)
+                    spawnBurst(p.x, p.y, p.z, p.element, 10, 6.5f)
+                    p.active = false
+                    hitProp = true
+                    break
+                }
+            }
+            if (hitProp) continue
 
             // Barrier wall physical blocking
             var blocked = false
@@ -1327,6 +1402,7 @@ class DuelSimulation(
                 targetVel[2] += (p.vz / pmag) * p.knockback * liftBoost
                 applyDamage(toPlayer = !p.fromPlayer, amount = p.damage, element = p.element, heavy = p.reflected || p.isArc)
                 spawnShockwaveRing(p.x, p.y, p.z, p.element, if (p.isArc || p.reflected) 4.8f else 2.8f, p.reflected)
+                spawnGroundDecal(p.x, p.z, p.element, if (p.isArc || p.reflected) 2.2f else 1.45f, isBig = p.reflected)
                 spawnBurst(p.x, p.y, p.z, p.element, 22, 10.5f)
                 setDynamicGlow(p.x, p.y, p.z, p.element.glGlowR, p.element.glGlowG, p.element.glGlowB, 4.8f)
                 p.active = false
@@ -1347,8 +1423,11 @@ class DuelSimulation(
                         d.hitFlash = 1f
                         practiceHits++
                         playerAvatarCharge = (playerAvatarCharge + 0.14f).coerceAtMost(1f)
+                        playerUltimateCharge = (playerUltimateCharge + 0.16f).coerceAtMost(1f)
                         soundAndHaptics?.playHit(heavy = p.isArc)
+                        spawnDamagePop(d.x, d.y + 1.85f, d.z, "${p.damage}", p.element.glGlowR, p.element.glGlowG, p.element.glGlowB, isBig = p.isArc)
                         spawnShockwaveRing(p.x, p.y, p.z, p.element, 3.0f, false)
+                        spawnGroundDecal(d.x, d.z, p.element, 1.55f, isBig = false)
                         spawnBurst(p.x, p.y, p.z, p.element, 20, 9.5f)
                         setDynamicGlow(d.x, d.y + 1.3f, d.z, p.element.glGlowR, p.element.glGlowG, p.element.glGlowB, 4.2f)
                         p.active = false
@@ -1424,11 +1503,14 @@ class DuelSimulation(
         var dmg = amount
 
         // Check crisp Elemental Reaction combo (Steam, Magma, Shatter, Inferno, Tempest, Dust Devil)!
+        var triggeredReaction: ElementReaction? = null
         if (!fromCombo && !fromStatusTick) {
             val reaction = ElementReaction.fromHitAndStatus(element, existingStatus)
             if (reaction != null) {
+                triggeredReaction = reaction
                 dmg += reaction.bonusDamage
                 comboCount++
+                if (comboCount > maxCombo) maxCombo = comboCount
                 reactionCount++
                 val pos = if (toPlayer) playerPos else oppPos
                 val vel = if (toPlayer) playerVel else oppVel
@@ -1476,6 +1558,12 @@ class DuelSimulation(
             playerHp = (playerHp - dmg).coerceAtLeast(0)
             playerHitFlash = if (fromStatusTick) 0.45f else 1f
             oppAvatarCharge = (oppAvatarCharge + if (heavy) 0.14f else 0.07f).coerceAtMost(1f)
+            if (dmg > 0) {
+                val popR = if (triggeredReaction != null) triggeredReaction.accentR else 1.0f
+                val popG = if (triggeredReaction != null) triggeredReaction.accentG else 0.36f
+                val popB = if (triggeredReaction != null) triggeredReaction.accentB else 0.32f
+                spawnDamagePop(playerPos[0], playerPos[1] + 2.05f, playerPos[2], "-$dmg", popR, popG, popB, isBig = heavy || triggeredReaction != null)
+            }
             if (!fromStatusTick) {
                 screenShake = (screenShake + if (heavy) 0.46f else 0.24f).coerceAtMost(0.90f)
             }
@@ -1486,6 +1574,25 @@ class DuelSimulation(
             damageDealt += dmg
             oppHitFlash = if (fromStatusTick) 0.45f else 1f
             playerAvatarCharge = (playerAvatarCharge + if (heavy) 0.15f else 0.08f).coerceAtMost(1f)
+            playerUltimateCharge = (playerUltimateCharge + if (heavy) 0.20f else 0.11f).coerceAtMost(1f)
+            if (dmg > 0 && !fromStatusTick) {
+                if (triggeredReaction == null) {
+                    comboCount++
+                    if (comboCount > maxCombo) maxCombo = comboCount
+                }
+                val label = if (triggeredReaction != null) "$dmg!" else "$dmg"
+                val popR = if (triggeredReaction != null) triggeredReaction.accentR else if (heavy) 1.0f else element.glGlowR
+                val popG = if (triggeredReaction != null) triggeredReaction.accentG else if (heavy) 0.88f else element.glGlowG
+                val popB = if (triggeredReaction != null) triggeredReaction.accentB else if (heavy) 0.30f else element.glGlowB
+                spawnDamagePop(
+                    oppPos[0] + (Random.nextFloat() - 0.5f) * 0.45f,
+                    oppPos[1] + 2.08f,
+                    oppPos[2] + (Random.nextFloat() - 0.5f) * 0.45f,
+                    label, popR, popG, popB, isBig = heavy || triggeredReaction != null,
+                )
+            } else if (dmg > 0) {
+                spawnDamagePop(oppPos[0], oppPos[1] + 1.9f, oppPos[2], "$dmg", element.glGlowR, element.glGlowG, element.glGlowB, isBig = false)
+            }
             if (isPractice) {
                 practiceHits++
                 oppDummyWobbleVel = 24f
@@ -1534,7 +1641,7 @@ class DuelSimulation(
         matchEnded = true
         playerWon = won
         playerDeflecting = false
-        val xp = (if (won) 120L else 45L) + clashCount * 15L + reflectCount * 20L + (damageDealt / 5L)
+        val xp = (if (won) 120L else 45L) + clashCount * 15L + reflectCount * 20L + reactionCount * 18L + propsBroken * 8L + (damageDealt / 5L)
         showBanner(if (won) "VICTORY" else "DEFEAT", if (won) playerElement else opponentElement, 5f)
         soundAndHaptics?.playMatchEnd(won)
         emitHud(force = true)
@@ -1620,18 +1727,18 @@ class DuelSimulation(
         val p = ArenaGeometry.pillars[Random.nextInt(ArenaGeometry.pillars.size)]
         val angle = Random.nextFloat() * 6.283f
         val r = p.radius * 0.85f
-            spawnParticle(
-                p.x + cos(angle) * r,
-                p.height * 0.45f + Random.nextFloat() * 2.5f,
-                p.z + sin(angle) * r,
-                (Random.nextFloat() - 0.5f) * 0.6f,
-                1.4f + Random.nextFloat() * 1.2f,
-                (Random.nextFloat() - 0.5f) * 0.6f,
-                0.28f,
-                p.element.glGlowR, p.element.glGlowG, p.element.glGlowB,
-                1.4f,
-                kind = p.element.shaderKind,
-            )
+        spawnParticle(
+            p.x + cos(angle) * r,
+            p.height * 0.45f + Random.nextFloat() * 2.5f,
+            p.z + sin(angle) * r,
+            (Random.nextFloat() - 0.5f) * 0.6f,
+            1.4f + Random.nextFloat() * 1.2f,
+            (Random.nextFloat() - 0.5f) * 0.6f,
+            0.28f,
+            p.element.glGlowR, p.element.glGlowG, p.element.glGlowB,
+            1.4f,
+            kind = p.element.shaderKind,
+        )
     }
 
     private fun spawnBurst(
@@ -1783,6 +1890,7 @@ class DuelSimulation(
         fromPlayer: Boolean,
     ) {
         spawnShockwaveRing(x, y, z, elA, 6.4f, true)
+        spawnGroundDecal(x, z, elA, 3.1f, isBig = true)
         spawnBurst(x, y, z, elA, 22, 13f)
         spawnBurst(x, y, z, elB, 18, 11f)
         setDynamicGlow(x, y + 0.5f, z, reaction.accentR, reaction.accentG, reaction.accentB, 6.8f)
@@ -1827,8 +1935,18 @@ class DuelSimulation(
 
     private fun emitHud(force: Boolean) {
         val xp = if (matchEnded) {
-            (if (playerWon) 120L else 45L) + clashCount * 15L + reflectCount * 20L + (damageDealt / 5L)
+            (if (playerWon) 120L else 45L) + clashCount * 15L + reflectCount * 20L + reactionCount * 18L + propsBroken * 8L + (damageDealt / 5L)
         } else 0L
+        val rank = CombatGrading.matchRank(
+            won = playerWon,
+            playerHp = playerHp,
+            damageDealt = damageDealt,
+            reactions = reactionCount,
+            clashes = clashCount,
+            reflects = reflectCount,
+            propsBroken = propsBroken,
+            maxCombo = maxCombo,
+        )
         onHudSnapshot(
             HudSnapshot(
                 playerHp = playerHp,
@@ -1860,6 +1978,13 @@ class DuelSimulation(
                 practiceHits = practiceHits,
                 cutIn = cutInBanner,
                 reactionCount = reactionCount,
+                ultimateCharge = playerUltimateCharge,
+                maxCombo = maxCombo,
+                comboGrade = CombatGrading.comboGrade(comboCount),
+                propsBroken = propsBroken,
+                damageDealt = damageDealt,
+                ultimatesUsed = ultimatesUsed,
+                matchRank = rank,
             )
         )
     }
@@ -2025,5 +2150,375 @@ class DuelSimulation(
         while (r > PI.toFloat()) r -= twoPi
         while (r < -PI.toFloat()) r += twoPi
         return r
+    }
+
+    private fun buildDestructibleProps(): Array<DestructiblePropSlot> {
+        val list = ArrayList<DestructiblePropSlot>(16)
+        var idx = 0
+        // 8 outer carved Stone Toro Lanterns (exact previous coordinates!)
+        for (li in 0 until 8) {
+            val deg = li * 45f + 22.5f
+            val rad = Math.toRadians(deg.toDouble())
+            val lx = -sin(rad).toFloat() * 16.05f
+            val lz = -cos(rad).toFloat() * 16.05f
+            list.add(DestructiblePropSlot(PropKind.LANTERN, lx, lz, deg, radius = 0.62f, height = 2.85f, maxHp = 28f, index = idx++))
+        }
+        // 4 outer corner flaming temple Braziers
+        val brazierAngles = floatArrayOf(45f, 135f, 225f, 315f)
+        for (deg in brazierAngles) {
+            val rad = Math.toRadians(deg.toDouble())
+            val bx = -sin(rad).toFloat() * 16.5f
+            val bz = -cos(rad).toFloat() * 16.5f
+            list.add(DestructiblePropSlot(PropKind.BRAZIER, bx, bz, deg, radius = 0.65f, height = 2.7f, maxHp = 32f, index = idx++))
+        }
+        // 4 inner Ceramic Spirit Urns flanking the central dais ramps (easy mid-duel destruction!)
+        val urnAngles = floatArrayOf(38f, 142f, 218f, 322f)
+        for (deg in urnAngles) {
+            val rad = Math.toRadians(deg.toDouble())
+            val ux = -sin(rad).toFloat() * 6.4f
+            val uz = -cos(rad).toFloat() * 6.4f
+            list.add(DestructiblePropSlot(PropKind.URN, ux, uz, deg, radius = 0.56f, height = 1.45f, maxHp = 18f, index = idx++))
+        }
+        return list.toTypedArray()
+    }
+
+    private fun damageProp(pr: DestructiblePropSlot, dmg: Float, el: ElementType, fromPlayer: Boolean) {
+        if (pr.destroyed) return
+        pr.hp -= dmg
+        pr.hitFlash = 1f
+        pr.shake = 1f
+        if (pr.hp <= 0f) {
+            pr.destroyed = true
+            propsBroken++
+            soundAndHaptics?.playPropBreak(pr.kind)
+            spawnGroundDecal(pr.x, pr.z, el, if (pr.kind == PropKind.URN) 1.65f else 2.25f, isBig = false)
+            spawnBurst(pr.x, pr.y + pr.height * 0.5f, pr.z, el, 24, 10.5f, gravity = -10f)
+            screenShake = (screenShake + 0.16f).coerceAtMost(0.85f)
+            if (fromPlayer) {
+                playerUltimateCharge = (playerUltimateCharge + 0.14f).coerceAtMost(1f)
+                playerAvatarCharge = (playerAvatarCharge + 0.08f).coerceAtMost(1f)
+                if (playerHp < MAX_HP) {
+                    playerHp = (playerHp + 5).coerceAtMost(MAX_HP)
+                    spawnDamagePop(pr.x, pr.y + 1.5f, pr.z, "+5 HP", 0.35f, 1.0f, 0.58f, isBig = false)
+                } else {
+                    spawnDamagePop(pr.x, pr.y + 1.5f, pr.z, "SMASH!", 1.0f, 0.88f, 0.36f, isBig = false)
+                }
+            }
+            emitHud(force = true)
+        }
+    }
+
+    private fun updateProps(dt: Float) {
+        for (i in props.indices) {
+            val pr = props[i]
+            if (pr.hitFlash > 0f) pr.hitFlash = (pr.hitFlash - dt * 4.2f).coerceAtLeast(0f)
+            if (pr.shake > 0f) pr.shake = (pr.shake - dt * 5.0f).coerceAtLeast(0f)
+        }
+    }
+
+    private fun spawnGroundDecal(x: Float, z: Float, el: ElementType, radius: Float, isBig: Boolean) {
+        var slot: GroundDecalSlot? = null
+        var oldestLife = -1f
+        for (i in 0 until MAX_DECALS) {
+            val d = decals[i]
+            if (!d.active) {
+                slot = d
+                break
+            }
+            if (d.life > oldestLife) {
+                oldestLife = d.life
+                slot = d
+            }
+        }
+        val target = slot ?: return
+        target.active = true
+        target.element = el
+        target.x = x
+        target.z = z
+        target.y = ArenaGeometry.getArenaHeight(x, z)
+        target.radius = radius.coerceIn(0.9f, 5.2f)
+        target.yawDeg = Random.nextFloat() * 360f
+        target.life = 0f
+        target.maxLife = if (isBig) 18f else 12.5f
+        target.isBig = isBig
+    }
+
+    private fun updateDecals(dt: Float) {
+        for (i in 0 until MAX_DECALS) {
+            val d = decals[i]
+            if (!d.active) continue
+            d.life += dt
+            if (d.life >= d.maxLife) d.active = false
+        }
+    }
+
+    private fun spawnDamagePop(x: Float, y: Float, z: Float, text: String, r: Float, g: Float, b: Float, isBig: Boolean) {
+        var slot: DamagePopSlot? = null
+        var oldestLife = -1f
+        for (i in 0 until MAX_DAMAGE_POPS) {
+            val p = damagePops[i]
+            if (!p.active) {
+                slot = p
+                break
+            }
+            if (p.life > oldestLife) {
+                oldestLife = p.life
+                slot = p
+            }
+        }
+        val target = slot ?: return
+        target.active = true
+        target.x = x
+        target.y = y
+        target.z = z
+        target.vy = if (isBig) 2.5f else 1.8f
+        target.text = text
+        target.r = r; target.g = g; target.b = b
+        target.isBig = isBig
+        target.life = 0f
+        target.maxLife = if (isBig) 1.05f else 0.78f
+    }
+
+    private fun updateDamagePops(dt: Float) {
+        for (i in 0 until MAX_DAMAGE_POPS) {
+            val p = damagePops[i]
+            if (!p.active) continue
+            p.life += dt
+            p.y += p.vy * dt
+            p.vy *= (1f - dt * 2.2f).coerceAtLeast(0.4f)
+            if (p.life >= p.maxLife) p.active = false
+        }
+    }
+
+    private fun spawnUltimate(
+        fromPlayer: Boolean,
+        element: ElementType,
+        origin: FloatArray,
+        dirX: Float,
+        dirZ: Float,
+        triggerBanner: Boolean = true,
+    ) {
+        val slot = ultimates.firstOrNull { !it.active } ?: ultimates[0]
+        val len = hypot(dirX, dirZ).coerceAtLeast(0.01f)
+        val nx = dirX / len
+        val nz = dirZ / len
+        val target = if (fromPlayer) oppPos else playerPos
+
+        slot.active = true
+        slot.fromPlayer = fromPlayer
+        slot.element = element
+        slot.dirX = nx; slot.dirY = 0f; slot.dirZ = nz
+        slot.targetX = target[0]
+        slot.targetZ = target[2]
+        slot.life = 0f
+        slot.tickTimer = 0f
+        slot.hitCount = 0
+        slot.impacted = false
+        slot.decalTimer = 0f
+        slot.spineHead = 0
+        slot.spineCount = 0
+        slot.spineTimer = 0f
+
+        when (element) {
+            ElementType.FIRE, ElementType.WATER -> {
+                // Soaring multi-segment Flame Dragon / Water Dragon launching forward!
+                slot.x = origin[0] + nx * 1.4f
+                slot.y = origin[1] + 1.55f
+                slot.z = origin[2] + nz * 1.4f
+                slot.speed = if (element == ElementType.FIRE) 21f else 18f
+                slot.maxLife = 1.65f
+            }
+            ElementType.EARTH -> {
+                // Colossal jade-cracked Meteor Boulder descending directly onto the opponent!
+                slot.x = target[0]
+                slot.z = target[2]
+                slot.startY = ArenaGeometry.getArenaHeight(target[0], target[2]) + 13.5f
+                slot.y = slot.startY
+                slot.speed = 24f
+                slot.maxLife = 1.25f
+            }
+            ElementType.AIR -> {
+                // Towering spiraling Typhoon Cyclone surging toward the opponent!
+                slot.x = origin[0] + nx * 1.6f
+                slot.y = ArenaGeometry.getArenaHeight(origin[0], origin[2])
+                slot.z = origin[2] + nz * 1.6f
+                slot.speed = 13.5f
+                slot.maxLife = 2.0f
+            }
+        }
+
+        soundAndHaptics?.playUltimate(element)
+        fovKick = (fovKick + 9f).coerceAtMost(14f)
+        screenShake = (screenShake + 0.55f).coerceAtMost(0.95f)
+        setDynamicGlow(slot.x, slot.y + 1.2f, slot.z, element.glGlowR, element.glGlowG, element.glGlowB, 7.0f)
+        if (triggerBanner) {
+            val meta = ElementUltimateMeta.forElement(element)
+            triggerCutIn(
+                kanji = meta.kanji,
+                title = meta.title,
+                subtitle = meta.subtitle,
+                color = element.glowColor,
+                isUltimate = true,
+                durationSec = 1.05f,
+                slowMoSec = 0.52f,
+            )
+        }
+    }
+
+    private fun updateUltimates(dt: Float) {
+        for (i in 0 until MAX_ULTIMATES) {
+            val u = ultimates[i]
+            if (!u.active) continue
+            u.life += dt
+            if (u.life >= u.maxLife) {
+                u.active = false
+                continue
+            }
+            val targetPos = if (u.fromPlayer) oppPos else playerPos
+            val targetVel = if (u.fromPlayer) oppVel else playerVel
+
+            when (u.element) {
+                ElementType.FIRE, ElementType.WATER -> {
+                    // Serpentine dragon S-curve tracking slightly toward opponent!
+                    val dx = targetPos[0] - u.x
+                    val dz = targetPos[2] - u.z
+                    val d = hypot(dx, dz).coerceAtLeast(0.01f)
+                    u.dirX = u.dirX * 0.90f + (dx / d) * 0.10f
+                    u.dirZ = u.dirZ * 0.90f + (dz / d) * 0.10f
+                    val dl = hypot(u.dirX, u.dirZ).coerceAtLeast(0.01f)
+                    u.dirX /= dl; u.dirZ /= dl
+
+                    val tanX = -u.dirZ
+                    val tanZ = u.dirX
+                    val wave = sin(u.life * 10.5f) * (if (u.element == ElementType.FIRE) 2.2f else 1.8f)
+                    u.x += (u.dirX * u.speed + tanX * wave * 1.4f) * dt
+                    u.z += (u.dirZ * u.speed + tanZ * wave * 1.4f) * dt
+                    val groundY = ArenaGeometry.getArenaHeight(u.x, u.z)
+                    u.y = groundY + 1.45f + sin(u.life * 8.2f) * 0.65f + (if (u.element == ElementType.WATER) 0.25f else 0f)
+
+                    // Record spine segment trail for undulating dragon body
+                    u.spineTimer -= dt
+                    if (u.spineCount == 0 || u.spineTimer <= 0f) {
+                        u.spineTimer = 0.028f
+                        u.spineX[u.spineHead] = u.x
+                        u.spineY[u.spineHead] = u.y
+                        u.spineZ[u.spineHead] = u.z
+                        u.spineHead = (u.spineHead + 1) % UltimateSlot.SPINE_LEN
+                        if (u.spineCount < UltimateSlot.SPINE_LEN) u.spineCount++
+                    }
+
+                    u.decalTimer -= dt
+                    if (u.decalTimer <= 0f) {
+                        u.decalTimer = 0.18f
+                        spawnGroundDecal(u.x, u.z, u.element, 2.35f, isBig = false)
+                        spawnBurst(u.x, u.y, u.z, u.element, 5, 5.5f)
+                    }
+                    setDynamicGlow(u.x, u.y + 0.6f, u.z, u.element.glGlowR, u.element.glGlowG, u.element.glGlowB, 6.2f)
+
+                    // Pierce & shatter barriers + smash props!
+                    for (bi in 0 until MAX_BARRIERS) {
+                        val b = barriers[bi]
+                        if (!b.active || b.fromPlayer == u.fromPlayer) continue
+                        if (hypot(u.x - b.x, u.z - b.z) < 2.6f) shatterBarrier(b)
+                    }
+                    for (pi in props.indices) {
+                        val pr = props[pi]
+                        if (pr.destroyed) continue
+                        if (hypot(u.x - pr.x, u.z - pr.z) < 2.2f) damageProp(pr, 99f, u.element, u.fromPlayer)
+                    }
+
+                    // Hit opposing fighter once with massive dragon strike!
+                    if (u.hitCount == 0 && hypot(u.x - targetPos[0], u.z - targetPos[2]) < 2.2f) {
+                        u.hitCount = 1
+                        targetVel[0] += u.dirX * 16f
+                        targetVel[2] += u.dirZ * 16f
+                        applyDamage(toPlayer = !u.fromPlayer, amount = 26, element = u.element, heavy = true)
+                        spawnShockwaveRing(u.x, u.y, u.z, u.element, 6.8f, true)
+                        spawnGroundDecal(u.x, u.z, u.element, 3.8f, isBig = true)
+                        spawnBurst(u.x, u.y, u.z, u.element, 32, 14f)
+                        hitstopTimer = 0.068f
+                        screenShake = 0.85f
+                    }
+                }
+                ElementType.EARTH -> {
+                    if (!u.impacted) {
+                        val groundY = ArenaGeometry.getArenaHeight(u.targetX, u.targetZ)
+                        u.y -= u.speed * dt
+                        spawnParticle(
+                            u.x + (Random.nextFloat() - 0.5f) * 1.4f,
+                            u.y + 0.6f,
+                            u.z + (Random.nextFloat() - 0.5f) * 1.4f,
+                            0f, 3.2f, 0f, 0.36f, 0.32f, 0.96f, 0.45f, 0.42f, kind = 2f,
+                        )
+                        if (u.y <= groundY + 0.4f) {
+                            u.y = groundY + 0.4f
+                            u.impacted = true
+                            u.life = u.maxLife - 0.45f
+                            spawnShockwaveRing(u.x, groundY + 0.2f, u.z, ElementType.EARTH, 8.8f, true)
+                            spawnGroundDecal(u.x, u.z, ElementType.EARTH, 4.9f, isBig = true)
+                            spawnBurst(u.x, groundY + 1.0f, u.z, ElementType.EARTH, 42, 16f, gravity = -12f)
+                            setDynamicGlow(u.x, groundY + 2.0f, u.z, 0.40f, 1.0f, 0.52f, 8.0f)
+                            hitstopTimer = 0.072f
+                            screenShake = 0.95f
+                            soundAndHaptics?.playShockwave()
+
+                            for (bi in 0 until MAX_BARRIERS) {
+                                val b = barriers[bi]
+                                if (!b.active) continue
+                                if (hypot(b.x - u.x, b.z - u.z) < 7.2f) shatterBarrier(b)
+                            }
+                            for (pi in props.indices) {
+                                val pr = props[pi]
+                                if (pr.destroyed) continue
+                                if (hypot(pr.x - u.x, pr.z - u.z) < 7.0f) damageProp(pr, 99f, ElementType.EARTH, u.fromPlayer)
+                            }
+                            val d = hypot(targetPos[0] - u.x, targetPos[2] - u.z)
+                            if (d < 5.6f) {
+                                val inv = 1f / d.coerceAtLeast(0.1f)
+                                targetVel[0] += (targetPos[0] - u.x) * inv * 16f
+                                targetVel[2] += (targetPos[2] - u.z) * inv * 16f
+                                applyDamage(toPlayer = !u.fromPlayer, amount = 28, element = ElementType.EARTH, heavy = true)
+                            }
+                        }
+                    }
+                }
+                ElementType.AIR -> {
+                    // Sweeping cyclone pulling enemy projectiles and slicing repeatedly!
+                    val dx = targetPos[0] - u.x
+                    val dz = targetPos[2] - u.z
+                    val d = hypot(dx, dz).coerceAtLeast(0.01f)
+                    u.dirX = u.dirX * 0.88f + (dx / d) * 0.12f
+                    u.dirZ = u.dirZ * 0.88f + (dz / d) * 0.12f
+                    val dl = hypot(u.dirX, u.dirZ).coerceAtLeast(0.01f)
+                    u.dirX /= dl; u.dirZ /= dl
+                    u.x += u.dirX * u.speed * dt
+                    u.z += u.dirZ * u.speed * dt
+                    u.y = ArenaGeometry.getArenaHeight(u.x, u.z)
+
+                    // Pull enemy projectiles into vortex & destroy them!
+                    clearEnemyProjectilesNear(u.x, u.z, 4.2f, fromPlayer = u.fromPlayer)
+                    for (pi in props.indices) {
+                        val pr = props[pi]
+                        if (pr.destroyed) continue
+                        if (hypot(pr.x - u.x, pr.z - u.z) < 3.0f) damageProp(pr, 99f, ElementType.AIR, u.fromPlayer)
+                    }
+                    u.decalTimer -= dt
+                    if (u.decalTimer <= 0f) {
+                        u.decalTimer = 0.25f
+                        spawnGroundDecal(u.x, u.z, ElementType.AIR, 2.7f, isBig = false)
+                        spawnBurst(u.x, u.y + 1.8f, u.z, ElementType.AIR, 6, 6.5f, gravity = 1.8f)
+                    }
+                    u.tickTimer -= dt
+                    if (u.tickTimer <= 0f && u.hitCount < 2 && hypot(u.x - targetPos[0], u.z - targetPos[2]) < 3.4f) {
+                        u.tickTimer = 0.42f
+                        u.hitCount++
+                        targetVel[0] += u.dirX * 12f
+                        targetVel[2] += u.dirZ * 12f
+                        applyDamage(toPlayer = !u.fromPlayer, amount = if (u.hitCount == 1) 12 else 14, element = ElementType.AIR, heavy = true)
+                        spawnShockwaveRing(u.x, u.y + 0.8f, u.z, ElementType.AIR, 5.2f, true)
+                    }
+                }
+            }
+        }
     }
 }

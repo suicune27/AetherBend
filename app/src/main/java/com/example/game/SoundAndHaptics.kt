@@ -206,6 +206,64 @@ class SoundAndHaptics(context: Context) {
         )
     }
 
+    fun playUltimate(element: ElementType) {
+        vibrate(140L, 255)
+        if (muted) return
+        when (element) {
+            ElementType.FIRE -> {
+                // Roaring flame dragon sweep + deep taiko ember punch
+                playElementalLayer(
+                    startFreq = 160f, endFreq = 480f, subFreq = 62f,
+                    durationSec = 0.72f, noiseMix = 0.56f, crackle = 0.55f, shimmer = 0.14f, gain = 0.66f
+                )
+                playChordBurst(floatArrayOf(82.4f, 164.8f, 329.6f), 0.55f, 0.25f, 0.78f, 0.52f)
+            }
+            ElementType.WATER -> {
+                // Surging tidal dragon crash + crystalline wave chime
+                playElementalLayer(
+                    startFreq = 320f, endFreq = 180f, subFreq = 78f,
+                    durationSec = 0.68f, noiseMix = 0.58f, crackle = 0f, shimmer = 0.58f, gain = 0.60f
+                )
+                playChordBurst(floatArrayOf(146.8f, 293.6f, 587.3f, 880f), 0.50f, 0.18f, 0.60f, 0.48f)
+            }
+            ElementType.EARTH -> {
+                // Seismic meteor descent & shattering rock bass boom
+                playElementalLayer(
+                    startFreq = 140f, endFreq = 36f, subFreq = 40f,
+                    durationSec = 0.74f, noiseMix = 0.54f, crackle = 0.45f, shimmer = 0f, gain = 0.72f
+                )
+                playChordBurst(floatArrayOf(55f, 110f, 165f), 0.62f, 0.34f, 0.90f, 0.56f)
+            }
+            ElementType.AIR -> {
+                // Howling cyclone vortex slash
+                playElementalLayer(
+                    startFreq = 260f, endFreq = 1320f, subFreq = 0f,
+                    durationSec = 0.68f, noiseMix = 0.74f, crackle = 0f, shimmer = 0.42f, gain = 0.56f
+                )
+                playChordBurst(floatArrayOf(220f, 440f, 659.2f, 987.8f), 0.48f, 0.28f, 0.35f, 0.44f)
+            }
+        }
+    }
+
+    fun playPropBreak(kind: PropKind) {
+        vibrate(52L, 190)
+        if (muted) return
+        when (kind) {
+            PropKind.URN -> playElementalLayer(
+                startFreq = 680f, endFreq = 140f, subFreq = 90f,
+                durationSec = 0.24f, noiseMix = 0.56f, crackle = 0.52f, shimmer = 0.32f, gain = 0.52f
+            )
+            PropKind.BRAZIER -> playElementalLayer(
+                startFreq = 310f, endFreq = 85f, subFreq = 68f,
+                durationSec = 0.30f, noiseMix = 0.52f, crackle = 0.48f, shimmer = 0.24f, gain = 0.56f
+            )
+            PropKind.LANTERN -> playElementalLayer(
+                startFreq = 220f, endFreq = 58f, subFreq = 54f,
+                durationSec = 0.28f, noiseMix = 0.58f, crackle = 0.36f, shimmer = 0.08f, gain = 0.56f
+            )
+        }
+    }
+
     fun playMatchEnd(won: Boolean) {
         vibrate(if (won) 130L else 100L, if (won) 215 else 170)
         if (muted) return

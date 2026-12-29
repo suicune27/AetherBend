@@ -115,13 +115,23 @@ class AetherViewModel(
 
     private var profileInitialized = false
 
+    private fun canUse(element: ElementType, profile: BenderProfile? = (profileState.value as? UiState.Success)?.data): Boolean =
+        element.isUnlocked(profile?.wins ?: 0L, profile?.totalXp ?: 0L)
+
+    private fun unlockHint(element: ElementType, profile: BenderProfile? = (profileState.value as? UiState.Success)?.data): String {
+        val wins = profile?.wins ?: 0L
+        val xp = profile?.totalXp ?: 0L
+        return "Unlock ${element.displayName}: Win ${element.unlockWinsRequired} duels or earn ${element.unlockXpRequired} XP ($wins/${element.unlockWinsRequired} W • $xp/${element.unlockXpRequired} XP)"
+    }
+
     init {
         viewModelScope.launch {
             val result = repository.ensureProfile(defaultDisplayName, _selectedElement.value)
             result.onSuccess { profile ->
                 if (!profileInitialized) {
                     profileInitialized = true
-                    _selectedElement.value = ElementType.fromRaw(profile.favoriteElement)
+                    val fav = ElementType.fromRaw(profile.favoriteElement)
+                    _selectedElement.value = if (canUse(fav, profile)) fav else ElementType.FIRE
                 }
             }.onFailure { err ->
                 _statusMessage.value = err.message ?: "Unable to sync profile."
@@ -134,6 +144,10 @@ class AetherViewModel(
     }
 
     fun selectElement(element: ElementType) {
+        if (!canUse(element)) {
+            _statusMessage.value = unlockHint(element)
+            return
+        }
         _selectedElement.value = element
         viewModelScope.launch {
             repository.updateFavoriteElement(element)
@@ -176,8 +190,13 @@ class AetherViewModel(
     private fun currentGlow(): com.example.game.HandGlowStyle =
         com.example.game.HandGlowStyle.fromRaw((profileState.value as? UiState.Success)?.data?.handGlowStyle)
 
+    private fun playableElement(): ElementType {
+        val current = _selectedElement.value
+        return if (canUse(current)) current else ElementType.FIRE.also { _selectedElement.value = it }
+    }
+
     fun startSoloDuel() {
-        val playerEl = _selectedElement.value
+        val playerEl = playableElement()
         val candidates = ElementType.entries.filter { it != playerEl }
         val oppEl = candidates.random()
         duelIdCounter++
@@ -197,7 +216,7 @@ class AetherViewModel(
     }
 
     fun startPracticeDojo() {
-        val playerEl = _selectedElement.value
+        val playerEl = playableElement()
         val oppEl = ElementType.entries.firstOrNull { it != playerEl } ?: ElementType.EARTH
         duelIdCounter++
         _remoteDuelState.value = null
@@ -229,7 +248,7 @@ class AetherViewModel(
         if (_busy.value) return
         _busy.value = true
         val name = (profileState.value as? UiState.Success)?.data?.displayName ?: defaultDisplayName
-        val element = _selectedElement.value
+        val element = playableElement()
         viewModelScope.launch {
             val res = repository.createRoom(name, element)
             _busy.value = false
@@ -252,7 +271,7 @@ class AetherViewModel(
         }
         _busy.value = true
         val name = (profileState.value as? UiState.Success)?.data?.displayName ?: defaultDisplayName
-        val element = _selectedElement.value
+        val element = playableElement()
         viewModelScope.launch {
             val res = repository.joinRoom(code, name, element)
             _busy.value = false
@@ -366,6 +385,15 @@ class AetherViewModel(
     fun onMatchFinished(won: Boolean, playerHp: Int, opponentHp: Int, xpEarned: Long) {
         val config = _activeDuel.value ?: return
         if (config.isPractice) return
+        val before = (profileState.value as? UiState.Success)?.data
+        val airWasLocked = before != null && !ElementType.AIR.isUnlocked(before.wins, before.totalXp)
+        if (airWasLocked && before != null) {
+            val newWins = before.wins + if (won) 1L else 0L
+            val newXp = before.totalXp + xpEarned
+            if (ElementType.AIR.isUnlocked(newWins, newXp)) {
+                _statusMessage.value = "NEW ELEMENT UNLOCKED: AIR!"
+            }
+        }
         viewModelScope.launch {
             repository.recordMatchResult(config.playerElement, won, xpEarned)
             if (config.isPvp && config.roomCode != null) {

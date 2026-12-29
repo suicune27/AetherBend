@@ -36,8 +36,10 @@ import com.example.ui.EditNameDialog
 import com.example.ui.GameScreen
 import com.example.ui.LeaderboardDialog
 import com.example.ui.LobbyScreen
+import com.example.ui.PrivateInviteDialog
 import com.example.ui.WaitingRoomScreen
 import com.example.ui.WardrobeDialog
+import com.example.ui.decodeTestInvite
 import com.example.ui.theme.AetherbendTheme
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
@@ -159,7 +161,30 @@ private fun TestGameRoot(
         screen = GameScreen.DUEL
     }
 
+    fun launchPrivateTestDuel(
+        code: String,
+        rivalName: String,
+        rivalElement: ElementType,
+        difficulty: AiDifficulty,
+    ) {
+        duelIdCounter++
+        activeDuel = ActiveDuelConfig(
+            duelId = duelIdCounter,
+            isPvp = false,
+            isHost = true,
+            roomCode = code,
+            playerElement = selectedElement,
+            opponentElement = rivalElement,
+            opponentName = "$rivalName [$code]",
+            aiDifficulty = difficulty,
+            playerRobe = com.example.game.RobeStyle.fromRaw(testProfile.robeStyle),
+            playerHandGlow = com.example.game.HandGlowStyle.fromRaw(testProfile.handGlowStyle),
+        )
+        screen = GameScreen.DUEL
+    }
+
     var showWardrobe by remember { mutableStateOf(false) }
+    var showPrivateInvite by remember { mutableStateOf(false) }
 
     when (screen) {
         GameScreen.LOBBY, GameScreen.WAITING_ROOM -> {
@@ -171,18 +196,17 @@ private fun TestGameRoot(
                 statusMessage = statusMessage,
                 isTestMode = true,
                 onSelectElement = { el ->
-                    selectedElement = el
-                    testProfile = testProfile.copy(favoriteElement = el.name)
+                    if (!el.isUnlocked(testProfile.wins, testProfile.totalXp)) {
+                        statusMessage = "Unlock ${el.displayName}: Win ${el.unlockWinsRequired} duels or earn ${el.unlockXpRequired} XP (${testProfile.wins}/${el.unlockWinsRequired} W • ${testProfile.totalXp}/${el.unlockXpRequired} XP)"
+                    } else {
+                        selectedElement = el
+                        testProfile = testProfile.copy(favoriteElement = el.name)
+                    }
                 },
                 onSelectDifficulty = { aiDifficulty = it },
                 onPlaySolo = { launchSolo() },
                 onStartPractice = { launchPractice() },
-                onCreateRoom = {
-                    statusMessage = "Exit Test Mode and sign in with Google for live 1v1 PvP."
-                },
-                onJoinRoom = {
-                    statusMessage = "Exit Test Mode and sign in with Google to join a room."
-                },
+                onOpenPrivateInvite = { showPrivateInvite = true },
                 onOpenLeaderboard = {
                     statusMessage = "Sign in with Google to view the global leaderboard."
                 },
@@ -203,7 +227,8 @@ private fun TestGameRoot(
                     onMatchFinished = { won, _, _, xpEarned ->
                         if (config.isPractice) return@DuelArenaScreen
                         val p = testProfile
-                        testProfile = p.copy(
+                        val airWasLocked = !ElementType.AIR.isUnlocked(p.wins, p.totalXp)
+                        val updated = p.copy(
                             fireXp = p.fireXp + if (config.playerElement == ElementType.FIRE) xpEarned else 0L,
                             earthXp = p.earthXp + if (config.playerElement == ElementType.EARTH) xpEarned else 0L,
                             waterXp = p.waterXp + if (config.playerElement == ElementType.WATER) xpEarned else 0L,
@@ -212,8 +237,23 @@ private fun TestGameRoot(
                             wins = p.wins + if (won) 1L else 0L,
                             losses = p.losses + if (!won) 1L else 0L,
                         )
+                        testProfile = updated
+                        if (airWasLocked && ElementType.AIR.isUnlocked(updated.wins, updated.totalXp)) {
+                            statusMessage = "NEW ELEMENT UNLOCKED: AIR!"
+                        }
                     },
-                    onRematch = { if (config.isPractice) launchPractice() else launchSolo() },
+                    onRematch = {
+                        when {
+                            config.isPractice -> launchPractice()
+                            config.roomCode != null -> launchPrivateTestDuel(
+                                code = config.roomCode,
+                                rivalName = config.opponentName.substringBefore(" ["),
+                                rivalElement = config.opponentElement,
+                                difficulty = config.aiDifficulty,
+                            )
+                            else -> launchSolo()
+                        }
+                    },
                     onExitToLobby = {
                         activeDuel = null
                         screen = GameScreen.LOBBY
@@ -223,6 +263,36 @@ private fun TestGameRoot(
                 screen = GameScreen.LOBBY
             }
         }
+    }
+
+    if (showPrivateInvite) {
+        PrivateInviteDialog(
+            isTestMode = true,
+            playerElement = selectedElement,
+            defaultDifficulty = aiDifficulty,
+            busy = false,
+            onDismiss = { showPrivateInvite = false },
+            onLaunchTestHostInvite = { code, rivalName, rivalEl, diff ->
+                showPrivateInvite = false
+                launchPrivateTestDuel(code, rivalName, rivalEl, diff)
+            },
+            onJoinTestInvite = { code ->
+                showPrivateInvite = false
+                val decoded = decodeTestInvite(code)
+                val rivalEl = if (decoded.rivalElement == selectedElement) {
+                    ElementType.entries.first { it != selectedElement }
+                } else {
+                    decoded.rivalElement
+                }
+                launchPrivateTestDuel(decoded.code, decoded.rivalName, rivalEl, decoded.difficulty)
+            },
+            onCreateLiveRoom = {},
+            onJoinLiveRoom = {},
+            onSwitchToGoogle = {
+                showPrivateInvite = false
+                onExitTestMode()
+            },
+        )
     }
 
     if (showEditName) {
@@ -294,6 +364,7 @@ private fun AetherGameRoot(
     var showLeaderboard by remember { mutableStateOf(false) }
     var showEditName by remember { mutableStateOf(false) }
     var showWardrobe by remember { mutableStateOf(false) }
+    var showPrivateInvite by remember { mutableStateOf(false) }
 
     when (screen) {
         GameScreen.LOBBY -> {
@@ -307,8 +378,7 @@ private fun AetherGameRoot(
                 onSelectDifficulty = vm::selectAiDifficulty,
                 onPlaySolo = vm::startSoloDuel,
                 onStartPractice = vm::startPracticeDojo,
-                onCreateRoom = vm::createPvpRoom,
-                onJoinRoom = vm::joinPvpRoom,
+                onOpenPrivateInvite = { showPrivateInvite = true },
                 onOpenLeaderboard = { showLeaderboard = true },
                 onOpenEditName = { showEditName = true },
                 onOpenWardrobe = { showWardrobe = true },
@@ -341,6 +411,26 @@ private fun AetherGameRoot(
                 vm.returnToLobby()
             }
         }
+    }
+
+    if (showPrivateInvite && screen == GameScreen.LOBBY) {
+        PrivateInviteDialog(
+            isTestMode = false,
+            playerElement = selectedElement,
+            defaultDifficulty = aiDifficulty,
+            busy = busy,
+            onDismiss = { showPrivateInvite = false },
+            onLaunchTestHostInvite = { _, _, _, _ -> },
+            onJoinTestInvite = {},
+            onCreateLiveRoom = {
+                showPrivateInvite = false
+                vm.createPvpRoom()
+            },
+            onJoinLiveRoom = { code ->
+                showPrivateInvite = false
+                vm.joinPvpRoom(code)
+            },
+        )
     }
 
     if (showLeaderboard) {

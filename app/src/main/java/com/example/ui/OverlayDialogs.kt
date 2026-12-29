@@ -1,5 +1,6 @@
 package com.example.ui
 
+import android.content.Intent
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -25,6 +26,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.EmojiEvents
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -51,8 +53,14 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalInspectionMode
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import coil.compose.AsyncImage
 import com.example.R
 import com.example.data.BenderProfile
 import com.example.data.DuelRoom
@@ -74,20 +82,45 @@ fun WaitingRoomScreen(
 ) {
     BackHandler { onCancel() }
     val clipboard = LocalClipboardManager.current
+    val context = LocalContext.current
     var copied by remember { mutableStateOf(false) }
+    val bgPlaceholder = if (LocalInspectionMode.current) {
+        painterResource(R.drawable.img_lobby_hero_bg_1798548978480)
+    } else null
 
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(ObsidianVoid)
-            .windowInsetsPadding(WindowInsets.safeDrawing),
+            .background(ObsidianVoid),
         contentAlignment = Alignment.Center,
     ) {
+        AsyncImage(
+            model = R.drawable.img_lobby_hero_bg_1798548978480,
+            contentDescription = stringResource(R.string.cd_temple_backdrop),
+            placeholder = bgPlaceholder,
+            error = bgPlaceholder,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier.fillMaxSize(),
+        )
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        listOf(
+                            ObsidianVoid.copy(alpha = 0.55f),
+                            ObsidianVoid.copy(alpha = 0.72f),
+                        )
+                    )
+                )
+        )
         Surface(
             shape = RoundedCornerShape(22.dp),
-            color = BasaltSurface,
-            border = BorderStroke(1.dp, AetherGold.copy(alpha = 0.55f)),
-            modifier = Modifier.width(440.dp),
+            color = BasaltSurface.copy(alpha = 0.90f),
+            border = BorderStroke(1.5.dp, AetherGold.copy(alpha = 0.65f)),
+            modifier = Modifier
+                .windowInsetsPadding(WindowInsets.safeDrawing)
+                .width(460.dp),
         ) {
             Column(
                 modifier = Modifier.padding(24.dp),
@@ -133,6 +166,29 @@ fun WaitingRoomScreen(
                             Icon(
                                 Icons.Filled.ContentCopy,
                                 contentDescription = stringResource(R.string.cd_copy_code),
+                                tint = AetherGold,
+                            )
+                        }
+                        IconButton(
+                            onClick = {
+                                room?.roomCode?.let { code ->
+                                    val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                        type = "text/plain"
+                                        putExtra(
+                                            Intent.EXTRA_TEXT,
+                                            "Join my live Aetherbend 1v1 duel! Room code: $code",
+                                        )
+                                    }
+                                    context.startActivity(
+                                        Intent.createChooser(shareIntent, "Share Room Code"),
+                                    )
+                                }
+                            },
+                            modifier = Modifier.testTag("share_room_code_button"),
+                        ) {
+                            Icon(
+                                Icons.Filled.Share,
+                                contentDescription = stringResource(R.string.cd_share_invite),
                                 tint = AetherGold,
                             )
                         }

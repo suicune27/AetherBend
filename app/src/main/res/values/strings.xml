@@ -3,13 +3,14 @@
     <string name="auth_tagline">ELEMENTAL 3D DUEL ARENA</string>
     <string name="auth_subtitle">Master Fire, Water, Earth, and Air in fast first-person 1v1 duels against the AI Master or live rivals via room code.</string>
     <string name="auth_sign_in_google">Sign in with Google</string>
-    <string name="auth_test_login">Test Login (Offline Solo)</string>
+    <string name="auth_test_login">Test Login (Solo &amp; Invite)</string>
     <string name="lobby_solo_title">SOLO vs AI MASTER</string>
     <string name="lobby_solo_subtitle">Instant 60 FPS duel with smart obstacle-flanking AI</string>
     <string name="lobby_create_room">Create Room</string>
     <string name="lobby_join_room">Join</string>
     <string name="lobby_leaderboard">Leaderboard</string>
     <string name="lobby_room_code_hint">6-CHAR CODE</string>
+    <string name="lobby_private_invite">1v1 Invite</string>
     <string name="hud_camera_1p">1P</string>
     <string name="hud_camera_3p">3P</string>
     <string name="hud_gesture_left">DRAG: ORBIT  •  FLICK: DASH</string>
@@ -21,6 +22,8 @@
     <string name="cd_toggle_audio">Toggle sound effects</string>
     <string name="cd_exit_duel">Exit duel</string>
     <string name="cd_copy_code">Copy room code</string>
+    <string name="cd_share_invite">Share invite code</string>
+    <string name="cd_regenerate_code">Generate new invite code</string>
     <string name="cd_leaderboard">Open global leaderboard</string>
     <string name="cd_close">Close</string>
     <string name="cd_temple_backdrop">Ancient sky elemental temple arena backdrop</string>

@@ -40,6 +40,11 @@ enum class ElementType(
     val glGlowG: Float,
     val glGlowB: Float,
     val shaderKind: Float,
+    val isFreeByDefault: Boolean = true,
+    val unlockWinsRequired: Long = 0L,
+    val unlockXpRequired: Long = 0L,
+    val shortTag: String = "",
+    val kanji: String = "",
 ) {
     FIRE(
         displayName = "Fire",
@@ -63,6 +68,9 @@ enum class ElementType(
         glR = 1.0f, glG = 0.35f, glB = 0.12f,
         glGlowR = 1.0f, glGlowG = 0.72f, glGlowB = 0.22f,
         shaderKind = 0f,
+        isFreeByDefault = true,
+        shortTag = "PYRO",
+        kanji = "炎",
     ),
     EARTH(
         displayName = "Earth",
@@ -86,6 +94,9 @@ enum class ElementType(
         glR = 0.32f, glG = 0.78f, glB = 0.42f,
         glGlowR = 0.72f, glGlowG = 0.90f, glGlowB = 0.28f,
         shaderKind = 2f,
+        isFreeByDefault = true,
+        shortTag = "TERRA",
+        kanji = "岩",
     ),
     WATER(
         displayName = "Water",
@@ -109,6 +120,9 @@ enum class ElementType(
         glR = 0.08f, glG = 0.74f, glB = 0.88f,
         glGlowR = 0.55f, glGlowG = 0.95f, glGlowB = 1.0f,
         shaderKind = 1f,
+        isFreeByDefault = true,
+        shortTag = "HYDRO",
+        kanji = "水",
     ),
     AIR(
         displayName = "Air",
@@ -132,7 +146,25 @@ enum class ElementType(
         glR = 0.65f, glG = 0.84f, glB = 1.0f,
         glGlowR = 0.92f, glGlowG = 0.97f, glGlowB = 1.0f,
         shaderKind = 3f,
+        isFreeByDefault = false,
+        unlockWinsRequired = 3L,
+        unlockXpRequired = 300L,
+        shortTag = "AERO",
+        kanji = "風",
     );
+
+    fun isUnlocked(wins: Long, totalXp: Long): Boolean =
+        isFreeByDefault || wins >= unlockWinsRequired || totalXp >= unlockXpRequired
+
+    fun unlockProgressFraction(wins: Long, totalXp: Long): Float {
+        if (isUnlocked(wins, totalXp)) return 1f
+        val winFrac = if (unlockWinsRequired > 0L) wins.toFloat() / unlockWinsRequired.toFloat() else 0f
+        val xpFrac = if (unlockXpRequired > 0L) totalXp.toFloat() / unlockXpRequired.toFloat() else 0f
+        return maxOf(winFrac, xpFrac).coerceIn(0f, 1f)
+    }
+
+    val unlockRequirementLabel: String
+        get() = if (isFreeByDefault) "FREE" else "$unlockWinsRequired WINS / $unlockXpRequired XP"
 
     companion object {
         fun fromRaw(raw: String?): ElementType =

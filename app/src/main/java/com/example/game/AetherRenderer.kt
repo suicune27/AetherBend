@@ -23,6 +23,7 @@ import kotlin.random.Random
  */
 class AetherRenderer(
     private val sim: DuelSimulation,
+    private val onDamagePops: (List<ScreenDamagePop>) -> Unit = {},
 ) : GLSurfaceView.Renderer {
 
     private var litProgram = 0
@@ -124,6 +125,10 @@ class AetherRenderer(
     private lateinit var coneMesh: MeshHandle
     private lateinit var crystalMesh: MeshHandle
     private lateinit var waveArcMesh: MeshHandle
+    private lateinit var flameCurtainMesh: MeshHandle
+    private lateinit var rockSlabMesh: MeshHandle
+    private lateinit var iceShardMesh: MeshHandle
+    private lateinit var windRibbonMesh: MeshHandle
     private lateinit var limbMesh: MeshHandle
     private lateinit var capsuleMesh: MeshHandle
     private lateinit var forearmMesh: MeshHandle
@@ -156,6 +161,8 @@ class AetherRenderer(
     private val shockColBuf = FloatArray(6 * 4)
     private val tmpWorldVec = FloatArray(4)
     private val tmpClipVec = FloatArray(4)
+    private val projectedPops = ArrayList<ScreenDamagePop>(DuelSimulation.MAX_DAMAGE_POPS)
+    private var lastEmittedPopCount = 0
 
     // Pre-allocated matrices (zero-GC)
     private val projMatrix = FloatArray(16)
@@ -281,6 +288,10 @@ class AetherRenderer(
         coneMesh = MeshBuffers.buildCone(12)
         crystalMesh = MeshBuffers.buildCrystalSpire(6)
         waveArcMesh = MeshBuffers.buildWaveArc(10)
+        flameCurtainMesh = MeshBuffers.buildFlameCurtain(20, 7)
+        rockSlabMesh = MeshBuffers.buildRockSlab(7)
+        iceShardMesh = MeshBuffers.buildIceGlacierShard(5)
+        windRibbonMesh = MeshBuffers.buildWindRibbonWall(18, 4)
         limbMesh = MeshBuffers.buildTaperedLimb(0.58f, 0.42f, 12)
         capsuleMesh = MeshBuffers.buildCapsuleBone(0.56f, 0.44f, 8, 12)
         forearmMesh = MeshBuffers.buildCapsuleBone(0.66f, 0.40f, 10, 14)
@@ -414,6 +425,8 @@ class AetherRenderer(
         uploadDynamicProjectileLights()
 
         drawArena()
+        drawGroundDecals()
+        drawDestructibleProps()
         drawOpponentAvatar()
         if (sim.thirdPerson) {
             drawThirdPersonPlayerAvatar()
@@ -421,7 +434,9 @@ class AetherRenderer(
         drawBarriers()
         drawShockwaves()
         drawProjectiles()
+        drawUltimates()
         curToonStyle = -1f
+        projectDamagePops()
 
         // Classic Hinokami Chronicles Inverted-Hull Sumi-e Ink Outlines on Fighters & Dummies!
         renderingOutlinePass = true
@@ -434,6 +449,7 @@ class AetherRenderer(
         if (sim.thirdPerson) {
             drawThirdPersonPlayerAvatar()
         }
+        drawBarrierOutlines()
         GLES30.glCullFace(GLES30.GL_BACK)
         renderingOutlinePass = false
 
@@ -697,18 +713,6 @@ class AetherRenderer(
         drawMeshEuler(ringMesh, 0f, 14.2f + sin(sim.simTime * 0.7f) * 0.35f, 0f, 0f, sim.simTime * 11f, 0f, 10.6f, 0.95f, 10.6f, 0.88f, 0.68f, 0.24f, 0.68f, 0.36f, 0.24f, 0.06f)
         drawMeshEuler(ringMesh, 0f, 14.2f + sin(sim.simTime * 0.7f) * 0.35f, 0f, 12f, -sim.simTime * 16f, 8f, 7.2f, 0.65f, 7.2f, 0.65f, 0.82f, 1f, 0.52f, 0.24f, 0.36f, 0.58f)
 
-        // 4 cardinal glowing temple braziers on the outer rim for silhouette & sunset ambiance
-        val brazierAngles = floatArrayOf(45f, 135f, 225f, 315f)
-        for (idx in brazierAngles.indices) {
-            val rad = Math.toRadians(brazierAngles[idx].toDouble())
-            val bx = -sin(rad).toFloat() * 16.5f
-            val bz = -cos(rad).toFloat() * 16.5f
-            val flicker = 0.85f + sin(sim.simTime * 13f + idx * 2.3f) * 0.18f
-            drawMesh(cylMesh, bx, 1.0f, bz, 0f, 0.42f, 2.0f, 0.42f, 0.20f, 0.23f, 0.30f, 1f, 0.04f, 0.03f, 0.05f)
-            drawMesh(ringMesh, bx, 2.0f, bz, 0f, 0.62f, 0.6f, 0.62f, 0.92f, 0.72f, 0.24f, 1f, 0.45f, 0.28f, 0.04f)
-            drawMesh(coneMesh, bx, 2.48f * flicker * 0.96f, bz, sim.simTime * 45f, 0.36f, 0.95f * flicker, 0.36f, 1f, 0.54f, 0.12f, 0.86f, 1f, 0.62f, 0.18f)
-        }
-
         // Distant floating sky-rock temple islets drifting outside the arena ring
         val islandAngles = floatArrayOf(22f, 112f, 204f, 296f)
         val islandDists = floatArrayOf(34f, 39f, 36f, 41f)
@@ -721,24 +725,6 @@ class AetherRenderer(
             drawMeshEuler(crystalMesh, ix, iy - 1.2f, iz, 180f, idx * 45f, 0f, 3.6f, 4.8f, 3.2f, 0.16f, 0.18f, 0.28f, 1f, 0.02f, 0.02f, 0.04f)
             drawMesh(cylMesh, ix, iy + 0.9f, iz, 0f, 3.4f, 0.8f, 3.4f, 0.24f, 0.26f, 0.36f, 1f, 0.03f, 0.03f, 0.06f)
             drawMesh(coneMesh, ix, iy + 2.4f, iz, 0f, 0.55f, 1.8f, 0.55f, 0.96f, 0.74f, 0.28f, 0.9f, 0.78f, 0.52f, 0.12f)
-        }
-
-        // 8 Carved Stone Temple Lanterns (Toro) lining the outer rim with flickering amber shoji glow!
-        for (li in 0 until 8) {
-            val deg = li * 45f + 22.5f
-            val rad = Math.toRadians(deg.toDouble())
-            val lx = -sin(rad).toFloat() * 16.05f
-            val lz = -cos(rad).toFloat() * 16.05f
-            val flick = 0.82f + sin(sim.simTime * 8.5f + li * 2.1f) * 0.16f
-            // Base plinth + column + firebox shelf
-            drawMesh(cubeMesh, lx, 0.18f, lz, deg, 0.86f, 0.36f, 0.86f, 0.18f, 0.20f, 0.28f, 1f, 0.01f, 0.01f, 0.02f)
-            drawMesh(cylMesh, lx, 0.96f, lz, deg, 0.22f, 1.28f, 0.22f, 0.22f, 0.24f, 0.33f, 1f, 0.01f, 0.01f, 0.02f)
-            drawMesh(cubeMesh, lx, 1.66f, lz, deg, 0.74f, 0.16f, 0.74f, 0.26f, 0.28f, 0.38f, 1f, 0.02f, 0.02f, 0.04f)
-            // Warm glowing amber lantern core
-            drawMesh(cubeMesh, lx, 2.02f, lz, deg, 0.44f, 0.56f, 0.44f, 1.0f, 0.74f, 0.28f, 0.95f, 0.92f * flick, 0.52f * flick, 0.12f * flick)
-            // Pagoda stone cap roof + finial jewel
-            drawMesh(coneMesh, lx, 2.52f, lz, deg, 0.74f, 0.46f, 0.74f, 0.16f, 0.18f, 0.26f, 1f, 0.02f, 0.02f, 0.04f)
-            drawMesh(sphereMesh, lx, 2.78f, lz, 0f, 0.11f, 0.14f, 0.11f, 0.92f, 0.72f, 0.24f, 1f, 0.42f, 0.26f, 0.05f)
         }
 
         // Pair of tall fluttering vermilion-gold Nobori prayer banners framing the hero North Torii!
@@ -1520,11 +1506,11 @@ class AetherRenderer(
     }
 
     /**
-     * Distinct animated 3D elemental barrier walls:
-     * - FIRE: Roaring multi-layered flickering flame curtain with hot white-yellow cores & molten base
-     * - EARTH: Jagged staggered basalt rock monolith slabs with glowing jade tectonic rune cracks
-     * - WATER: Translucent faceted crystalline ice spires + curved surging tidal wave crest
-     * - AIR: Counter-rotating cyclone tornado rings & spiraling wind ribbons
+     * Distinct sculpted 3D elemental barrier walls grounded directly into terrain height:
+     * - FIRE: Multi-layered curved roaring flame curtains + licking tongues over molten scorch base (zero stick seam!)
+     * - EARTH: Interlocking craggy basalt monolith slabs + erupting talus boulders + recessed jade cracks
+     * - WATER/ICE: Fused translucent crystalline glacier ridge + angled ice shards + frost apron & wave curls
+     * - AIR: Nested billowing crescent gale curtains + razor wind crests over floor vortex
      */
     private fun drawBarriers() {
         for (i in 0 until DuelSimulation.MAX_BARRIERS) {
@@ -1538,151 +1524,290 @@ class AetherRenderer(
 
             curToonStyle = b.element.shaderKind
             when (b.element) {
-                ElementType.FIRE -> drawFireWall(b, yawDeg, h, flash, tanX, tanZ)
+                ElementType.FIRE -> if (!renderingShadowPass) drawFireWall(b, yawDeg, h, flash, tanX, tanZ)
                 ElementType.EARTH -> drawEarthWall(b, yawDeg, h, flash, tanX, tanZ)
                 ElementType.WATER -> drawWaterIceWall(b, yawDeg, h, flash, tanX, tanZ)
-                ElementType.AIR -> drawAirVortexWall(b, yawDeg, h, flash, tanX, tanZ)
+                ElementType.AIR -> if (!renderingShadowPass) drawAirVortexWall(b, yawDeg, h, flash, tanX, tanZ)
             }
             curToonStyle = -1f
         }
     }
 
+    /** Crisp sumi-e ink outlines strictly on solid Earth rock cliffs & Ice glacier walls. */
+    private fun drawBarrierOutlines() {
+        for (i in 0 until DuelSimulation.MAX_BARRIERS) {
+            val b = sim.barriers[i]
+            if (!b.active) continue
+            val yawDeg = Math.toDegrees(b.yaw.toDouble()).toFloat()
+            val h = b.currentHeight
+            val tanX = -b.dirZ
+            val tanZ = b.dirX
+            when (b.element) {
+                ElementType.EARTH -> {
+                    GLES30.glUniform1f(uOutlineWidth, 0.026f)
+                    GLES30.glUniform3f(uOutlineColor, 0.028f, 0.022f, 0.032f)
+                    drawEarthWall(b, yawDeg, h, 0f, tanX, tanZ)
+                }
+                ElementType.WATER -> {
+                    GLES30.glUniform1f(uOutlineWidth, 0.020f)
+                    GLES30.glUniform3f(uOutlineColor, 0.02f, 0.09f, 0.24f)
+                    drawWaterIceWall(b, yawDeg, h, 0f, tanX, tanZ)
+                }
+                else -> Unit
+            }
+        }
+        GLES30.glUniform1f(uOutlineWidth, 0.028f)
+        GLES30.glUniform3f(uOutlineColor, 0.03f, 0.02f, 0.05f)
+    }
+
     private fun drawFireWall(b: BarrierSlot, yawDeg: Float, h: Float, flash: Float, tanX: Float, tanZ: Float) {
         val t = sim.simTime
-        // Scorched dark obsidian base fissure with thin crimson glow (not blinding white!)
-        curToonStyle = -1f
-        drawMesh(cubeMesh, b.x, b.y + 0.09f, b.z, yawDeg, b.halfWidth * 2.04f, 0.18f, b.halfDepth * 1.45f, 0.12f, 0.06f, 0.06f, 1f, 0.45f + flash, 0.08f, 0.02f)
+        val wallW = b.halfWidth * 2.18f
+        val sway = sin(t * 7.8f + b.x * 1.3f) * 3.5f
 
-        // 9 crisp individual swaying Hinokami Kagura flame tongues with dark outer silhouettes & amber inner cores!
-        curToonStyle = ElementType.FIRE.shaderKind
-        GLES30.glDisable(GLES30.GL_CULL_FACE)
-        val count = 9
-        for (k in 0 until count) {
-            val frac = (k.toFloat() / (count - 1)) * 2f - 1f
-            val fx = b.x + tanX * (frac * b.halfWidth * 0.94f)
-            val fz = b.z + tanZ * (frac * b.halfWidth * 0.94f)
-            val wave = sin(t * (9.5f + k * 1.15f) + k * 1.9f)
-            val heightProfile = 0.62f + (1f - kotlin.math.abs(frac) * 0.75f) * 0.54f + (if (k % 2 == 0) 0.14f else -0.06f)
-            val flameH = h * (heightProfile + wave * 0.14f)
-            val leanZ = wave * 11f + frac * 9f
-            val wScale = if (k % 2 == 0) 0.48f else 0.36f
-            // Outer swirling crimson-vermilion flame tongue
-            drawMeshEuler(
-                coneMesh, fx, b.y + flameH * 0.46f, fz,
-                wave * 6f, yawDeg + k * 19f, leanZ,
-                wScale, flameH, wScale * 0.68f,
-                0.92f, 0.18f + flash, 0.03f, 0.92f,
-                flash * 0.6f, flash * 0.25f, 0f
-            )
-            // Secondary sweeping calligraphy side-whip curl behind tall tongues
-            if (k % 2 == 1) {
-                drawMeshEuler(
-                    coneMesh, fx + b.dirX * 0.14f, b.y + flameH * 0.58f, fz + b.dirZ * 0.14f,
-                    -10f, yawDeg - k * 23f, -leanZ * 1.35f,
-                    0.26f, flameH * 0.74f, 0.20f,
-                    0.68f, 0.08f, 0.02f, 0.85f,
-                    0f, 0f, 0f
-                )
-            }
-            // Tight amber-gold inner heart flame near base (never swallows the whole wall!)
-            val coreH = flameH * 0.48f
-            drawMeshEuler(
-                coneMesh, fx, b.y + coreH * 0.42f, fz,
-                0f, yawDeg, -leanZ * 0.55f,
-                wScale * 0.54f, coreH, wScale * 0.42f,
-                1.0f, 0.62f, 0.10f, 0.94f,
-                0.35f, 0.18f, 0f
+        // 1. Flat ground-hugging scorched ember glow patch (zero rectangular stick bar!)
+        if (!renderingShadowPass && !renderingOutlinePass) {
+            GLES30.glDepthMask(false)
+            curToonStyle = -1f
+            drawMesh(
+                cylMesh, b.x, b.y + 0.025f, b.z, yawDeg,
+                b.halfWidth * 1.15f, 0.02f, b.halfDepth * 2.4f,
+                0.08f, 0.02f, 0.02f, 0.70f,
+                0.78f + flash, 0.16f, 0.02f
             )
         }
+
+        // 2. Three dense overlapping curved volumetric flame curtains anchored deep inside the floor
+        curToonStyle = ElementType.FIRE.shaderKind
+        GLES30.glDisable(GLES30.GL_CULL_FACE)
+        if (!renderingShadowPass && !renderingOutlinePass) {
+            GLES30.glDepthMask(false)
+        }
+
+        val rearH = h * (1.10f + sin(t * 6.5f) * 0.05f)
+        drawMeshEuler(
+            flameCurtainMesh,
+            b.x - b.dirX * 0.22f, b.y - 0.18f + rearH * 0.5f, b.z - b.dirZ * 0.22f,
+            -4f, yawDeg + 180f, -sway * 0.6f,
+            wallW * 1.04f, rearH, 1.35f,
+            0.78f, 0.10f + flash * 0.35f, 0.02f, 0.90f,
+            0.18f + flash, 0.03f, 0f
+        )
+
+        val midH = h * (1.20f + sin(t * 8.4f + 1.1f) * 0.07f)
+        drawMeshEuler(
+            flameCurtainMesh,
+            b.x, b.y - 0.18f + midH * 0.5f, b.z,
+            2f, yawDeg, sway,
+            wallW, midH, 1.55f,
+            0.96f, 0.24f + flash * 0.45f, 0.03f, 0.94f,
+            0.32f + flash, 0.09f, 0.01f
+        )
+
+        val frontH = h * (0.94f + sin(t * 10.6f + 2.3f) * 0.06f)
+        drawMeshEuler(
+            flameCurtainMesh,
+            b.x + b.dirX * 0.20f, b.y - 0.16f + frontH * 0.5f, b.z + b.dirZ * 0.20f,
+            6f, yawDeg + 180f, sway * 0.8f,
+            wallW * 0.90f, frontH, 1.15f,
+            1.0f, 0.54f + flash * 0.3f, 0.08f, 0.88f,
+            0.42f + flash, 0.18f, 0.02f
+        )
+
+        // 3. Organic roaring upper flame tongues flaring outward along the crest (never spaced-out sticks!)
+        val lickCount = 7
+        for (k in 0 until lickCount) {
+            val frac = (k.toFloat() / (lickCount - 1)) * 2f - 1f
+            val lx = b.x + tanX * (frac * b.halfWidth * 0.86f)
+            val lz = b.z + tanZ * (frac * b.halfWidth * 0.86f)
+            val ly = ArenaGeometry.getArenaHeight(lx, lz)
+            val wave = sin(t * (10.2f + k * 1.1f) + k * 1.7f)
+            val crown = 0.68f + (1f - kotlin.math.abs(frac) * 0.68f) * 0.62f + wave * 0.12f
+            val fH = h * crown
+            val lean = wave * 12f + frac * 10f
+            val offZ = (if (k % 2 == 0) 0.16f else -0.14f)
+            drawMeshEuler(
+                coneMesh,
+                lx + b.dirX * offZ, ly - 0.12f + fH * 0.48f, lz + b.dirZ * offZ,
+                wave * 7f, yawDeg + k * 23f, lean,
+                0.56f, fH, 0.44f,
+                0.98f, 0.28f + flash * 0.4f, 0.03f, 0.84f,
+                0.28f + flash, 0.08f, 0.01f
+            )
+        }
+        GLES30.glDepthMask(true)
         GLES30.glEnable(GLES30.GL_CULL_FACE)
     }
 
     private fun drawEarthWall(b: BarrierSlot, yawDeg: Float, h: Float, flash: Float, tanX: Float, tanZ: Float) {
-        // Low rough cracked earthen ridge
-        drawMesh(cubeMesh, b.x, b.y + 0.16f, b.z, yawDeg, b.halfWidth * 2.08f, 0.34f, b.halfDepth * 2.15f, 0.24f, 0.20f, 0.16f, 1f, 0.04f, 0.10f, 0.04f)
-        // 5 staggered jagged basalt rock monoliths erupting asymmetrically from the floor
-        val tilts = floatArrayOf(-14f, 6f, -3f, 9f, 16f)
-        val heights = floatArrayOf(0.76f, 0.98f, 1.14f, 0.92f, 0.72f)
-        for (k in 0 until 5) {
-            val frac = (k.toFloat() / 4f) * 2f - 1f
-            val rx = b.x + tanX * (frac * b.halfWidth * 0.86f)
-            val rz = b.z + tanZ * (frac * b.halfWidth * 0.86f)
+        // 7 heavily overlapping craggy basalt rock monoliths rooted deep into real ground height (ZERO base stick!)
+        val heights = floatArrayOf(0.68f, 0.90f, 1.04f, 1.18f, 1.06f, 0.86f, 0.64f)
+        val widths = floatArrayOf(0.88f, 1.04f, 1.12f, 1.24f, 1.10f, 1.02f, 0.86f)
+        val depths = floatArrayOf(0.92f, 1.08f, 1.18f, 1.28f, 1.14f, 1.04f, 0.90f)
+        val pitchTilts = floatArrayOf(8f, -5f, 6f, -3f, 7f, -6f, 9f)
+        val rollTilts = floatArrayOf(-16f, -8f, -3f, 2f, 6f, 11f, 18f)
+        val zOffsets = floatArrayOf(-0.14f, 0.10f, -0.06f, 0.05f, -0.10f, 0.08f, -0.12f)
+
+        for (k in 0 until 7) {
+            val frac = (k.toFloat() / 6f) * 2f - 1f
+            val rx = b.x + tanX * (frac * b.halfWidth * 0.88f)
+            val rz = b.z + tanZ * (frac * b.halfWidth * 0.88f)
+            val gy = ArenaGeometry.getArenaHeight(rx, rz)
             val slabH = h * heights[k]
             drawMeshEuler(
-                crystalMesh, rx, b.y + slabH * 0.46f, rz,
-                if (k % 2 == 0) 7f else -6f, yawDeg + k * 24f, tilts[k],
-                0.56f, slabH, 0.46f,
-                0.34f + flash, 0.28f + flash, 0.22f + flash, 1f,
-                0.04f + flash, 0.14f + flash, 0.05f
+                rockSlabMesh,
+                rx + b.dirX * zOffsets[k], gy - 0.18f + slabH * 0.50f, rz + b.dirZ * zOffsets[k],
+                pitchTilts[k], yawDeg + k * 21f, rollTilts[k],
+                widths[k], slabH, depths[k],
+                0.38f + flash, 0.31f + flash, 0.24f + flash, 1f,
+                0.04f + flash, 0.12f + flash, 0.04f
             )
-            // Thin glowing emerald-jade tectonic rune fissure between slabs
-            if (k < 4) {
-                val cx = b.x + tanX * ((frac + 0.25f) * b.halfWidth * 0.82f)
-                val cz = b.z + tanZ * ((frac + 0.25f) * b.halfWidth * 0.82f)
-                drawMesh(cubeMesh, cx, b.y + slabH * 0.38f, cz, yawDeg, 0.06f, slabH * 0.58f, b.halfDepth * 1.45f, 0.26f, 0.92f, 0.42f, 1f, 0.18f, 0.65f, 0.24f)
-            }
+        }
+
+        // 8 erupting angled talus rubble boulders framing front & back base so it looks blasted up from the stone floor!
+        for (k in 0 until 8) {
+            val side = if (k % 2 == 0) 1f else -1f
+            val frac = ((k / 2).toFloat() / 3f) * 2f - 1f
+            val bx = b.x + tanX * (frac * b.halfWidth * 0.78f) + b.dirX * side * (0.48f + (k % 3) * 0.08f)
+            val bz = b.z + tanZ * (frac * b.halfWidth * 0.78f) + b.dirZ * side * (0.48f + (k % 3) * 0.08f)
+            val gy = ArenaGeometry.getArenaHeight(bx, bz)
+            val rH = h * (0.24f + (k % 3) * 0.06f)
+            drawMeshEuler(
+                rockSlabMesh,
+                bx, gy - 0.12f + rH * 0.42f, bz,
+                side * (22f + (k % 3) * 6f), yawDeg + k * 47f, frac * 18f,
+                0.68f + (k % 2) * 0.16f, rH, 0.64f,
+                0.30f + flash, 0.25f + flash, 0.20f + flash, 1f,
+                0.03f, 0.09f, 0.03f
+            )
         }
     }
 
     private fun drawWaterIceWall(b: BarrierSlot, yawDeg: Float, h: Float, flash: Float, tanX: Float, tanZ: Float) {
         val t = sim.simTime
-        // Low curling Prussian-blue wave base ribbon (never a giant wall dome!)
-        drawMesh(cubeMesh, b.x, b.y + 0.14f, b.z, yawDeg, b.halfWidth * 2.04f, 0.28f, b.halfDepth * 1.65f, 0.04f, 0.28f, 0.68f, 0.95f, 0.04f, 0.22f, 0.48f)
-        // 7 staggered crystalline Hokusai wave/ice spires leaning forward gracefully
-        for (k in 0 until 7) {
-            val frac = (k.toFloat() / 6f) * 2f - 1f
+        // 1. Soft floor-hugging frost bloom apron (zero rectangular blue stick!)
+        if (!renderingShadowPass && !renderingOutlinePass) {
+            GLES30.glDepthMask(false)
+            curToonStyle = -1f
+            drawMesh(
+                cylMesh, b.x, b.y + 0.025f, b.z, yawDeg,
+                b.halfWidth * 1.18f, 0.018f, b.halfDepth * 2.5f,
+                0.42f, 0.84f, 1.0f, 0.44f,
+                0.18f + flash, 0.56f, 0.82f
+            )
+            GLES30.glDepthMask(true)
+        }
+
+        // 2. Dense fused crystalline glacier ridge (9 overlapping sharp faceted ice wall shards rooted in ground!)
+        curToonStyle = ElementType.WATER.shaderKind
+        val heights = floatArrayOf(0.60f, 0.84f, 0.96f, 1.12f, 1.24f, 1.08f, 0.94f, 0.78f, 0.56f)
+        val widths = floatArrayOf(0.68f, 0.82f, 0.92f, 0.98f, 1.08f, 0.96f, 0.88f, 0.78f, 0.64f)
+        val tilts = floatArrayOf(-24f, -15f, -8f, -3f, 2f, 7f, 13f, 19f, 26f)
+        val zOff = floatArrayOf(-0.12f, 0.08f, -0.04f, 0.06f, 0f, -0.06f, 0.07f, -0.05f, -0.14f)
+
+        for (k in 0 until 9) {
+            val frac = (k.toFloat() / 8f) * 2f - 1f
             val ix = b.x + tanX * (frac * b.halfWidth * 0.90f)
             val iz = b.z + tanZ * (frac * b.halfWidth * 0.90f)
-            val crest = 0.66f + (1f - kotlin.math.abs(frac) * 0.8f) * 0.52f + sin(t * 3.8f + k * 1.2f) * 0.06f
-            val spireH = h * crest
+            val gy = ArenaGeometry.getArenaHeight(ix, iz)
+            val shimmer = sin(t * 3.4f + k * 0.9f) * 0.025f
+            val shardH = h * (heights[k] + shimmer)
             drawMeshEuler(
-                crystalMesh, ix, b.y + spireH * 0.48f, iz,
-                8f, yawDeg + k * 28f, frac * 18f,
-                0.40f, spireH, 0.34f,
-                0.18f + flash, 0.68f, 0.98f, 0.86f,
-                0.08f + flash, 0.32f, 0.52f
+                iceShardMesh,
+                ix + b.dirX * zOff[k], gy - 0.16f + shardH * 0.50f, iz + b.dirZ * zOff[k],
+                10f + (k % 2) * 4f, yawDeg + k * 14f, tilts[k],
+                widths[k], shardH, 0.92f,
+                0.20f + flash, 0.72f + flash * 0.2f, 1.0f, 0.97f,
+                0.08f + flash, 0.34f, 0.56f
             )
-            // Crisp sweeping white-cyan foam tip curl crowning alternating spikes
-            if (k % 2 == 0) {
+        }
+
+        // 3. Jutting angled translucent base ice spurs & surging Hokusai wave-crest fins (ZERO floating donuts!)
+        if (!renderingOutlinePass) {
+            for (k in 0 until 6) {
+                val side = if (k % 2 == 0) 1f else -1f
+                val frac = ((k / 2).toFloat() / 2f) * 2f - 1f
+                val sx = b.x + tanX * (frac * b.halfWidth * 0.66f) + b.dirX * side * 0.42f
+                val sz = b.z + tanZ * (frac * b.halfWidth * 0.66f) + b.dirZ * side * 0.42f
+                val gy = ArenaGeometry.getArenaHeight(sx, sz)
+                val spurH = h * (0.42f + (k % 2) * 0.10f)
                 drawMeshEuler(
-                    ringMesh, ix, b.y + spireH * 0.88f, iz,
-                    90f, yawDeg + t * 80f, frac * 22f,
-                    0.34f, 0.28f, 0.22f,
-                    0.72f, 0.94f, 1.0f, 0.88f,
-                    0.22f, 0.45f, 0.58f
+                    iceShardMesh,
+                    sx, gy - 0.10f + spurH * 0.45f, sz,
+                    side * 34f, yawDeg + side * 20f + frac * 18f, frac * 22f,
+                    0.56f, spurH, 0.58f,
+                    0.44f + flash, 0.88f, 1.0f, 0.92f,
+                    0.18f + flash, 0.48f, 0.72f
                 )
             }
+            GLES30.glDisable(GLES30.GL_CULL_FACE)
+            GLES30.glDepthMask(false)
+            // Twin crashing frost-spray fins sweeping over the ridge crest
+            for (side in handSides) {
+                drawMeshEuler(
+                    waveArcMesh,
+                    b.x + tanX * (side * 0.55f), b.y + h * 0.62f, b.z + tanZ * (side * 0.55f),
+                    24f, yawDeg + side * 12f, side * -14f,
+                    b.halfWidth * 1.15f, h * 0.56f, 0.82f,
+                    0.72f + flash, 0.95f, 1.0f, 0.72f,
+                    0.26f + flash, 0.58f, 0.78f
+                )
+            }
+            GLES30.glDepthMask(true)
+            GLES30.glEnable(GLES30.GL_CULL_FACE)
         }
     }
 
     private fun drawAirVortexWall(b: BarrierSlot, yawDeg: Float, h: Float, flash: Float, tanX: Float, tanZ: Float) {
         val t = sim.simTime
-        // Hollow swirling Wind Breathing barrier: 6 stacked tilted cyclone rings + sweeping crescent edges!
-        for (k in 0 until 6) {
-            val phase = ((k.toFloat() / 6f) + t * 0.85f) % 1f
-            val ry = b.y + 0.16f + phase * (h * 0.98f)
-            val rx = 1.15f + phase * (b.halfWidth * 0.78f)
-            val spin = t * (if (k % 2 == 0) 310f else -250f) + k * 60f
+        GLES30.glDisable(GLES30.GL_CULL_FACE)
+        GLES30.glDepthMask(false)
+
+        // 1. Swirling ground-hugging floor gale vortex (no stick base!)
+        curToonStyle = -1f
+        drawMesh(
+            cylMesh, b.x, b.y + 0.025f, b.z, yawDeg + t * 140f,
+            b.halfWidth * 1.15f, 0.016f, b.halfDepth * 2.4f,
+            0.70f, 0.95f, 0.96f, 0.32f,
+            0.22f + flash, 0.58f, 0.64f
+        )
+
+        // 2. Three nested billowing curved gale-shear curtains sweeping across the barrier!
+        curToonStyle = ElementType.AIR.shaderKind
+        val wallW = b.halfWidth * 1.48f
+        for (k in 0 until 3) {
+            val phase = (t * (1.25f + k * 0.25f) + k * 2.1f)
+            val swayY = sin(phase) * 0.08f
+            val yawOff = sin(phase * 0.7f) * 14f + (if (k == 1) 180f else 0f)
+            val cH = h * (0.94f + k * 0.14f)
             drawMeshEuler(
-                ringMesh, b.x, ry, b.z,
-                sin(t * 6.5f + k) * 11f, spin, cos(t * 5.2f + k) * 9f,
-                rx, 0.62f, rx * 0.42f,
-                0.68f + flash, 0.94f, 0.96f, (1f - phase * 0.45f) * 0.82f,
-                0.18f + flash, 0.42f, 0.48f
+                windRibbonMesh,
+                b.x + b.dirX * ((k - 1) * 0.24f), b.y - 0.06f + cH * 0.50f + swayY, b.z + b.dirZ * ((k - 1) * 0.24f),
+                sin(phase * 0.9f) * 6f, yawDeg + yawOff, cos(phase) * 8f,
+                wallW * (0.96f + k * 0.08f), cH, 1.35f + k * 0.22f,
+                0.76f + flash, 0.96f, 0.98f, 0.68f - k * 0.08f,
+                0.22f + flash, 0.48f, 0.54f
             )
         }
-        // Flanking thin vertical wind-blade gusts
-        for (side in handSides) {
-            val gx = b.x + tanX * (side * b.halfWidth * 0.78f)
-            val gz = b.z + tanZ * (side * b.halfWidth * 0.78f)
+
+        // 3. Sweeping diagonal crescent wind-blade gusts rising across the flanks and crown
+        for (k in 0 until 4) {
+            val frac = (k.toFloat() / 3f) * 2f - 1f
+            val phase = ((k * 0.25f + t * 0.9f) % 1f)
+            val gx = b.x + tanX * (frac * b.halfWidth * 0.70f)
+            val gz = b.z + tanZ * (frac * b.halfWidth * 0.70f)
             drawMeshEuler(
-                coneMesh, gx, b.y + h * 0.48f, gz,
-                0f, yawDeg + t * 240f * side, side * 12f,
-                0.22f, h * 0.92f, 0.22f,
-                0.55f, 0.92f, 0.95f, 0.68f,
-                0.12f, 0.34f, 0.38f
+                waveArcMesh,
+                gx, b.y + 0.35f + phase * h * 0.76f, gz,
+                56f, yawDeg + sin(t * 7f + k) * 24f, frac * 28f,
+                1.45f, 0.95f, 0.85f,
+                0.86f + flash, 0.98f, 1.0f, (1f - phase * 0.55f) * 0.72f,
+                0.24f + flash, 0.54f, 0.60f
             )
         }
+
+        GLES30.glDepthMask(true)
+        GLES30.glEnable(GLES30.GL_CULL_FACE)
     }
 
     private fun drawShockwaves() {
@@ -1763,10 +1888,37 @@ class AetherRenderer(
         curToonStyle = -1f
     }
 
-    /** Packs up to 6 brightest active elemental projectiles as live dynamic point lights in LIT_FRAG. */
+    /** Packs up to 6 brightest active elemental walls & projectiles as live dynamic point lights in LIT_FRAG. */
     private fun uploadDynamicProjectileLights() {
         var count = 0
         val t = sim.simTime
+        // Reserve up to 2 lights for active elemental barrier walls so Fire/Ice/Earth walls illuminate floor & fighters!
+        for (i in 0 until DuelSimulation.MAX_BARRIERS) {
+            if (count >= 2) break
+            val b = sim.barriers[i]
+            if (!b.active) continue
+            val pIdx = count * 3
+            projLightPosBuf[pIdx] = b.x
+            projLightPosBuf[pIdx + 1] = b.y + b.currentHeight * 0.48f
+            projLightPosBuf[pIdx + 2] = b.z
+            val flicker = when (b.element) {
+                ElementType.FIRE -> 0.90f + sin(t * 21f + i * 2.1f) * 0.20f
+                ElementType.WATER -> 0.94f + sin(t * 7f + i * 1.3f) * 0.08f
+                ElementType.EARTH -> 0.92f + sin(t * 6f + i * 1.7f) * 0.10f
+                ElementType.AIR -> 0.90f + sin(t * 16f + i * 2.5f) * 0.14f
+            }
+            val wallBoost = when (b.element) {
+                ElementType.FIRE -> 3.6f
+                ElementType.WATER -> 2.4f
+                ElementType.EARTH -> 1.5f
+                ElementType.AIR -> 1.9f
+            } * flicker
+            projLightColBuf[pIdx] = b.element.glGlowR
+            projLightColBuf[pIdx + 1] = b.element.glGlowG
+            projLightColBuf[pIdx + 2] = b.element.glGlowB
+            projLightIntBuf[count] = wallBoost
+            count++
+        }
         for (i in 0 until DuelSimulation.MAX_PROJECTILES) {
             if (count >= 6) break
             val p = sim.projectiles[i]
@@ -2263,5 +2415,240 @@ class AetherRenderer(
         GLES30.glEnableVertexAttribArray(1)
         GLES30.glVertexAttribPointer(1, 2, GLES30.GL_FLOAT, false, 4 * 4, 2 * 4)
         GLES30.glBindVertexArray(0)
+    }
+
+    /** Renders destructible Stone Toro Lanterns, Temple Braziers, and inner Ceramic Spirit Urns. */
+    private fun drawDestructibleProps() {
+        val t = sim.simTime
+        for (i in sim.props.indices) {
+            val pr = sim.props[i]
+            val flash = pr.hitFlash * 0.72f
+            val sx = if (pr.shake > 0.02f) sin(t * 58f + i) * pr.shake * 0.09f else 0f
+            val sz = if (pr.shake > 0.02f) cos(t * 52f + i) * pr.shake * 0.07f else 0f
+            val px = pr.x + sx
+            val pz = pr.z + sz
+            val py = pr.y
+
+            if (pr.destroyed) {
+                // Low cracked rubble base remains after shattering!
+                drawMesh(cylMesh, pr.x, py + 0.09f, pr.z, pr.yawDeg, pr.radius * 0.95f, 0.18f, pr.radius * 0.95f, 0.14f, 0.14f, 0.19f, 1f, 0.02f, 0.01f, 0.01f)
+                drawMeshEuler(cubeMesh, pr.x + 0.22f, py + 0.11f, pr.z - 0.16f, 18f, pr.yawDeg + 32f, 24f, 0.24f, 0.14f, 0.20f, 0.22f, 0.22f, 0.28f, 1f, 0f, 0f, 0f)
+                drawMeshEuler(cubeMesh, pr.x - 0.19f, py + 0.10f, pr.z + 0.21f, -14f, pr.yawDeg - 40f, -18f, 0.20f, 0.12f, 0.18f, 0.18f, 0.17f, 0.23f, 1f, 0f, 0f, 0f)
+                continue
+            }
+
+            when (pr.kind) {
+                PropKind.LANTERN -> {
+                    val flick = 0.82f + sin(t * 8.5f + pr.index * 2.1f) * 0.16f
+                    drawMesh(cubeMesh, px, py + 0.18f, pz, pr.yawDeg, 0.86f, 0.36f, 0.86f, 0.18f + flash, 0.20f + flash, 0.28f + flash, 1f, 0.01f, 0.01f, 0.02f)
+                    drawMesh(cylMesh, px, py + 0.96f, pz, pr.yawDeg, 0.22f, 1.28f, 0.22f, 0.22f + flash, 0.24f + flash, 0.33f + flash, 1f, 0.01f, 0.01f, 0.02f)
+                    drawMesh(cubeMesh, px, py + 1.66f, pz, pr.yawDeg, 0.74f, 0.16f, 0.74f, 0.26f + flash, 0.28f + flash, 0.38f + flash, 1f, 0.02f, 0.02f, 0.04f)
+                    drawMesh(cubeMesh, px, py + 2.02f, pz, pr.yawDeg, 0.44f, 0.56f, 0.44f, 1.0f, 0.74f, 0.28f, 0.95f, 0.92f * flick + flash, 0.52f * flick, 0.12f * flick)
+                    drawMesh(coneMesh, px, py + 2.52f, pz, pr.yawDeg, 0.74f, 0.46f, 0.74f, 0.16f + flash, 0.18f + flash, 0.26f + flash, 1f, 0.02f, 0.02f, 0.04f)
+                    drawMesh(sphereMesh, px, py + 2.78f, pz, 0f, 0.11f, 0.14f, 0.11f, 0.92f, 0.72f, 0.24f, 1f, 0.42f, 0.26f, 0.05f)
+                }
+                PropKind.BRAZIER -> {
+                    val flicker = 0.85f + sin(t * 13f + pr.index * 2.3f) * 0.18f
+                    drawMesh(cylMesh, px, py + 1.0f, pz, 0f, 0.42f, 2.0f, 0.42f, 0.20f + flash, 0.23f + flash, 0.30f + flash, 1f, 0.04f, 0.03f, 0.05f)
+                    drawMesh(ringMesh, px, py + 2.0f, pz, 0f, 0.62f, 0.6f, 0.62f, 0.92f, 0.72f, 0.24f, 1f, 0.45f + flash, 0.28f, 0.04f)
+                    drawMesh(coneMesh, px, py + 2.48f * flicker * 0.96f, pz, t * 45f, 0.36f, 0.95f * flicker, 0.36f, 1f, 0.54f, 0.12f, 0.86f, 1f, 0.62f, 0.18f)
+                }
+                PropKind.URN -> {
+                    // Ornate celadon-gold temple ceramic spirit jar flanking the center dais!
+                    drawMesh(cylMesh, px, py + 0.10f, pz, pr.yawDeg, 0.46f, 0.20f, 0.46f, 0.18f, 0.20f, 0.28f, 1f, 0f, 0f, 0f)
+                    drawMesh(sphereMesh, px, py + 0.68f, pz, pr.yawDeg, 0.46f, 0.56f, 0.46f, 0.14f + flash, 0.46f + flash * 0.6f, 0.48f + flash * 0.5f, 1f, 0.06f + flash * 0.4f, 0.28f, 0.30f)
+                    drawMesh(ringMesh, px, py + 0.72f, pz, 0f, 0.49f, 0.35f, 0.49f, 0.94f, 0.74f, 0.24f, 1f, 0.42f, 0.28f, 0.06f)
+                    drawMesh(cylMesh, px, py + 1.18f, pz, pr.yawDeg, 0.26f, 0.24f, 0.26f, 0.14f + flash, 0.42f + flash * 0.5f, 0.44f + flash * 0.4f, 1f, 0.05f, 0.18f, 0.20f)
+                    // Floating golden spirit seal glowing softly at mouth of urn
+                    val bob = sin(t * 3.5f + pr.index) * 0.05f
+                    drawMesh(sphereMesh, px, py + 1.44f + bob, pz, 0f, 0.14f, 0.16f, 0.14f, 0.98f, 0.88f, 0.42f, 0.90f, 0.95f, 0.76f, 0.22f)
+                }
+            }
+        }
+    }
+
+    /** Renders elemental ground decals: Fire scorch rings, Water frost stars, Earth crater cracks, Air wind spirals. */
+    private fun drawGroundDecals() {
+        GLES30.glDepthMask(false)
+        curToonStyle = -1f
+        for (i in 0 until DuelSimulation.MAX_DECALS) {
+            val d = sim.decals[i]
+            if (!d.active) continue
+            val lifeFrac = (d.life / d.maxLife).coerceIn(0f, 1f)
+            val fade = if (lifeFrac > 0.65f) (1f - lifeFrac) / 0.35f else 1f
+            val r = d.radius
+            val gy = d.y + 0.048f
+
+            when (d.element) {
+                ElementType.FIRE -> {
+                    // Charred obsidian scorch mark + glowing fading ember crack ring
+                    drawMesh(cylMesh, d.x, gy, d.z, d.yawDeg, r * 0.92f, 0.015f, r * 0.92f, 0.05f, 0.03f, 0.03f, 0.66f * fade, 0.04f, 0.01f, 0f)
+                    drawMesh(ringMesh, d.x, gy + 0.008f, d.z, d.yawDeg, r * 0.96f, 0.08f, r * 0.96f, 1.0f, 0.34f, 0.06f, 0.72f * fade, 0.95f * fade, 0.30f * fade, 0.04f)
+                    if (d.isBig) {
+                        drawMesh(ringMesh, d.x, gy + 0.012f, d.z, -d.yawDeg, r * 0.56f, 0.06f, r * 0.56f, 1.0f, 0.66f, 0.14f, 0.65f * fade, 0.90f * fade, 0.45f * fade, 0.08f)
+                    }
+                }
+                ElementType.WATER -> {
+                    // Crystalline ice-frost patch & star rays
+                    drawMesh(cylMesh, d.x, gy, d.z, d.yawDeg, r * 0.90f, 0.015f, r * 0.90f, 0.18f, 0.68f, 0.98f, 0.42f * fade, 0.10f * fade, 0.38f * fade, 0.62f * fade)
+                    drawMesh(ringMesh, d.x, gy + 0.008f, d.z, d.yawDeg, r * 0.94f, 0.06f, r * 0.94f, 0.72f, 0.95f, 1.0f, 0.64f * fade, 0.30f * fade, 0.68f * fade, 0.85f * fade)
+                    for (k in 0 until 3) {
+                        drawMesh(cubeMesh, d.x, gy + 0.01f, d.z, d.yawDeg + k * 60f, r * 1.65f, 0.012f, 0.09f, 0.76f, 0.96f, 1.0f, 0.48f * fade, 0.25f * fade, 0.62f * fade, 0.80f * fade)
+                    }
+                }
+                ElementType.EARTH -> {
+                    // Radial fractured basalt crater cracks with faint jade tectonic glow!
+                    drawMesh(cylMesh, d.x, gy, d.z, d.yawDeg, r * 0.82f, 0.018f, r * 0.82f, 0.10f, 0.09f, 0.08f, 0.62f * fade, 0.03f, 0.08f, 0.03f)
+                    drawMesh(ringMesh, d.x, gy + 0.009f, d.z, d.yawDeg, r * 0.86f, 0.10f, r * 0.86f, 0.34f, 0.28f, 0.22f, 0.76f * fade, 0.06f * fade, 0.26f * fade, 0.08f * fade)
+                    for (k in 0 until 4) {
+                        drawMesh(cubeMesh, d.x, gy + 0.012f, d.z, d.yawDeg + k * 45f, r * 1.75f, 0.014f, 0.08f, 0.24f, 0.88f, 0.42f, 0.62f * fade, 0.18f * fade, 0.70f * fade, 0.24f * fade)
+                    }
+                }
+                ElementType.AIR -> {
+                    // Crisp swirling scuff wind rings
+                    drawMesh(ringMesh, d.x, gy + 0.008f, d.z, d.yawDeg + sim.simTime * 40f, r * 0.92f, 0.06f, r * 0.92f, 0.74f, 0.96f, 0.98f, 0.48f * fade, 0.24f * fade, 0.56f * fade, 0.62f * fade)
+                    drawMesh(ringMesh, d.x, gy + 0.012f, d.z, -d.yawDeg - sim.simTime * 55f, r * 0.52f, 0.05f, r * 0.52f, 0.92f, 1.0f, 1.0f, 0.38f * fade, 0.32f * fade, 0.64f * fade, 0.70f * fade)
+                }
+            }
+        }
+        GLES30.glDepthMask(true)
+    }
+
+    /** Renders dramatic 3D elemental ultimates: Flame Dragon, Water Dragon, Earth Meteor Crush, and Typhoon Gale. */
+    private fun drawUltimates() {
+        val t = sim.simTime
+        for (i in 0 until DuelSimulation.MAX_ULTIMATES) {
+            val u = sim.ultimates[i]
+            if (!u.active) continue
+            val el = u.element
+            val fade = ((u.maxLife - u.life) / 0.35f).coerceIn(0f, 1f)
+            val headingDeg = Math.toDegrees(atan2(-u.dirX.toDouble(), -u.dirZ.toDouble())).toFloat()
+            curToonStyle = el.shaderKind
+
+            when (el) {
+                ElementType.FIRE -> {
+                    // Articulated Hinokami Flame Dragon (horned head + glowing eyes + undulating serpent body!)
+                    drawMeshEuler(sphereMesh, u.x, u.y, u.z, 0f, headingDeg, 0f, 0.92f, 0.78f, 1.38f, 1f, 0.34f, 0.04f, 0.95f * fade, 1f, 0.42f, 0.06f)
+                    drawMeshEuler(cubeMesh, u.x + u.dirX * 0.85f, u.y - 0.14f, u.z + u.dirZ * 0.85f, 10f, headingDeg, 0f, 0.66f, 0.42f, 1.05f, 1f, 0.58f, 0.10f, 0.95f * fade, 1f, 0.52f, 0.08f)
+                    val tanX = -u.dirZ; val tanZ = u.dirX
+                    for (side in handSides) {
+                        // Sweeping golden dragon antlers / flame horns
+                        drawMeshEuler(coneMesh, u.x + tanX * side * 0.58f - u.dirX * 0.35f, u.y + 0.68f, u.z + tanZ * side * 0.58f - u.dirZ * 0.35f, -38f, headingDeg, side * -32f, 0.22f, 1.65f, 0.22f, 1f, 0.86f, 0.24f, 0.96f * fade, 1f, 0.76f, 0.14f)
+                        // Fierce blazing eyes
+                        drawMesh(sphereMesh, u.x + u.dirX * 0.55f + tanX * side * 0.46f, u.y + 0.26f, u.z + u.dirZ * 0.55f + tanZ * side * 0.46f, headingDeg, 0.17f, 0.12f, 0.16f, 1f, 0.98f, 0.65f, 1f, 1f, 0.95f, 0.45f)
+                    }
+                    // Serpentine undulating body segments along spine ring buffer!
+                    val n = u.spineCount
+                    val oldest = (u.spineHead - n + UltimateSlot.SPINE_LEN) % UltimateSlot.SPINE_LEN
+                    for (s in 0 until n) {
+                        val idx = (oldest + s) % UltimateSlot.SPINE_LEN
+                        val frac = (s + 1).toFloat() / n.coerceAtLeast(1).toFloat()
+                        val segR = 0.28f + frac * 0.68f
+                        val isCore = s % 2 == 0
+                        drawMesh(sphereMesh, u.spineX[idx], u.spineY[idx], u.spineZ[idx], headingDeg + t * 180f, segR, segR * 0.88f, segR * 1.15f, if (isCore) 1f else 0.92f, if (isCore) 0.62f else 0.18f, if (isCore) 0.10f else 0.03f, 0.90f * fade, if (isCore) 0.95f else 0.45f, if (isCore) 0.45f else 0.12f, 0.04f)
+                        if (s % 3 == 0) {
+                            drawMeshEuler(ringMesh, u.spineX[idx], u.spineY[idx], u.spineZ[idx], 90f, headingDeg + t * 240f, 0f, segR * 1.48f, 0.34f, segR * 1.48f, 1f, 0.78f, 0.18f, 0.78f * fade, 1f, 0.56f, 0.08f)
+                        }
+                    }
+                }
+                ElementType.WATER -> {
+                    // Hokusai Tidal Water Dragon (Prussian blue wave serpent + white foam crest!)
+                    drawMeshEuler(sphereMesh, u.x, u.y, u.z, 0f, headingDeg, 0f, 0.96f, 0.78f, 1.44f, 0.08f, 0.48f, 0.96f, 0.94f * fade, 0.24f, 0.72f, 1f)
+                    drawMeshEuler(waveArcMesh, u.x, u.y + 0.32f, u.z, -16f, headingDeg, 0f, 1.85f, 1.15f, 1.2f, 0.72f, 0.96f, 1f, 0.90f * fade, 0.45f, 0.88f, 1f)
+                    val tanX = -u.dirZ; val tanZ = u.dirX
+                    for (side in handSides) {
+                        drawMeshEuler(crystalMesh, u.x + tanX * side * 0.60f - u.dirX * 0.35f, u.y + 0.62f, u.z + tanZ * side * 0.60f - u.dirZ * 0.35f, -34f, headingDeg, side * -34f, 0.28f, 1.55f, 0.24f, 0.64f, 0.94f, 1f, 0.92f * fade, 0.42f, 0.86f, 1f)
+                        drawMesh(sphereMesh, u.x + u.dirX * 0.58f + tanX * side * 0.48f, u.y + 0.24f, u.z + u.dirZ * 0.58f + tanZ * side * 0.48f, headingDeg, 0.16f, 0.12f, 0.15f, 0.92f, 1f, 1f, 1f, 0.75f, 0.98f, 1f)
+                    }
+                    val n = u.spineCount
+                    val oldest = (u.spineHead - n + UltimateSlot.SPINE_LEN) % UltimateSlot.SPINE_LEN
+                    for (s in 0 until n) {
+                        val idx = (oldest + s) % UltimateSlot.SPINE_LEN
+                        val frac = (s + 1).toFloat() / n.coerceAtLeast(1).toFloat()
+                        val segR = 0.28f + frac * 0.70f
+                        val isFoam = s % 2 == 0
+                        drawMesh(sphereMesh, u.spineX[idx], u.spineY[idx], u.spineZ[idx], headingDeg - t * 140f, segR, segR * 0.85f, segR * 1.18f, if (isFoam) 0.52f else 0.06f, if (isFoam) 0.90f else 0.42f, if (isFoam) 1f else 0.88f, 0.88f * fade, if (isFoam) 0.35f else 0.08f, if (isFoam) 0.72f else 0.44f, 0.92f)
+                        if (s % 3 == 0) {
+                            drawMeshEuler(ringMesh, u.spineX[idx], u.spineY[idx], u.spineZ[idx], 90f, headingDeg - t * 210f, 0f, segR * 1.55f, 0.30f, segR * 1.55f, 0.76f, 0.96f, 1f, 0.78f * fade, 0.40f, 0.82f, 1f)
+                        }
+                    }
+                }
+                ElementType.EARTH -> {
+                    val gY = ArenaGeometry.getArenaHeight(u.targetX, u.targetZ) + 0.08f
+                    // Glowing jade impact target sigil ring on ground beneath falling meteor!
+                    val warnPulse = 0.75f + sin(t * 22f) * 0.25f
+                    drawMesh(ringMesh, u.x, gY, u.z, t * 140f, 4.4f * warnPulse, 0.32f, 4.4f * warnPulse, 0.28f, 0.96f, 0.45f, 0.82f * fade, 0.22f, 0.88f, 0.36f)
+                    if (!u.impacted) {
+                        // Colossal spinning crystalline basalt meteor boulder + jade rune halo rings
+                        drawMeshEuler(crystalMesh, u.x, u.y, u.z, t * 190f, t * 145f, t * 90f, 2.35f, 2.95f, 2.25f, 0.32f, 0.26f, 0.20f, 1f, 0.16f, 0.65f, 0.24f)
+                        drawMeshEuler(ringMesh, u.x, u.y, u.z, 62f, t * 260f, 0f, 3.1f, 0.62f, 3.1f, 0.34f, 0.98f, 0.48f, 0.88f, 0.26f, 0.90f, 0.38f)
+                        drawMeshEuler(ringMesh, u.x, u.y, u.z, -48f, -t * 220f, 22f, 2.65f, 0.48f, 2.65f, 1f, 0.66f, 0.18f, 0.76f, 0.90f, 0.45f, 0.10f)
+                    } else {
+                        // Cracked half-buried monolith erupting from crater during post-impact fade
+                        drawMeshEuler(crystalMesh, u.x, gY + 0.6f, u.z, 14f, 28f, 18f, 1.8f * fade, 2.2f * fade, 1.7f * fade, 0.30f, 0.24f, 0.19f, fade, 0.20f * fade, 0.75f * fade, 0.28f * fade)
+                    }
+                }
+                ElementType.AIR -> {
+                    // Towering tapered cyclone tornado funnel of 9 counter-rotating wind rings!
+                    for (k in 0 until 9) {
+                        val frac = k.toFloat() / 8f
+                        val ry = u.y + 0.35f + frac * 6.8f
+                        val rx = 1.25f + frac * 2.35f
+                        val spin = t * (if (k % 2 == 0) 420f else -360f) + k * 48f
+                        drawMeshEuler(
+                            ringMesh, u.x, ry, u.z,
+                            sin(t * 7f + k) * 9f, spin, cos(t * 6f + k) * 9f,
+                            rx, 0.56f, rx * 0.92f,
+                            0.74f, 0.96f, 1.0f, (0.86f - frac * 0.28f) * fade,
+                            0.28f, 0.68f, 0.78f
+                        )
+                    }
+                    // Orbiting crescent wind blades
+                    for (k in 0 until 3) {
+                        val ang = t * 5.2f + k * 2.094f
+                        drawMeshEuler(waveArcMesh, u.x + cos(ang) * 2.5f, u.y + 1.8f + k * 1.4f, u.z + sin(ang) * 2.5f, 78f, Math.toDegrees(-ang.toDouble()).toFloat(), 0f, 1.9f, 1.4f, 1.0f, 0.85f, 0.98f, 1f, 0.85f * fade, 0.42f, 0.84f, 0.95f)
+                    }
+                }
+            }
+        }
+        curToonStyle = -1f
+    }
+
+    /** Projects active 3D world damage numbers to fractional screen space for crisp Compose overlay rendering. */
+    private fun projectDamagePops() {
+        projectedPops.clear()
+        for (i in 0 until DuelSimulation.MAX_DAMAGE_POPS) {
+            val p = sim.damagePops[i]
+            if (!p.active) continue
+            tmpWorldVec[0] = p.x
+            tmpWorldVec[1] = p.y
+            tmpWorldVec[2] = p.z
+            tmpWorldVec[3] = 1f
+            Matrix.multiplyMV(tmpClipVec, 0, vpMatrix, 0, tmpWorldVec, 0)
+            val cw = tmpClipVec[3]
+            if (cw <= 0.2f) continue
+            val nx = (tmpClipVec[0] / cw) * 0.5f + 0.5f
+            val ny = 0.5f - (tmpClipVec[1] / cw) * 0.5f
+            if (nx < 0.02f || nx > 0.98f || ny < 0.02f || ny > 0.94f) continue
+
+            val progress = (p.life / p.maxLife).coerceIn(0f, 1f)
+            val alpha = if (progress > 0.58f) (1f - progress) / 0.42f else 1f
+            val popScale = if (progress < 0.14f) 0.72f + (progress / 0.14f) * 0.52f else 1.24f - (progress * 0.26f)
+            projectedPops.add(
+                ScreenDamagePop(
+                    xFrac = nx,
+                    yFrac = ny,
+                    text = p.text,
+                    color = androidx.compose.ui.graphics.Color(p.r, p.g, p.b),
+                    alpha = alpha.coerceIn(0f, 1f),
+                    scale = popScale.coerceIn(0.75f, 1.35f),
+                    isBig = p.isBig,
+                )
+            )
+        }
+        if (projectedPops.isNotEmpty() || lastEmittedPopCount != 0) {
+            lastEmittedPopCount = projectedPops.size
+            onDamagePops(projectedPops.toList())
+        }
     }
 }
