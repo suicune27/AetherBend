@@ -1,4 +1,4 @@
-name: Build Android APK
+name: Build Android APK & AAB
 
 on:
   push:
@@ -12,13 +12,15 @@ on:
   workflow_dispatch:
     inputs:
       build_type:
-        description: "APK build variant"
+        description: "Build output variant"
         required: true
-        default: "debug"
+        default: "release-aab"
         type: choice
         options:
+          - release-aab
+          - release-apk
+          - release-both
           - debug
-          - release
 
 concurrency:
   group: android-apk-${{ github.ref }}
@@ -26,7 +28,7 @@ concurrency:
 
 jobs:
   build-apk:
-    name: Build ${{ inputs.build_type || 'debug' }} APK
+    name: Build ${{ inputs.build_type || 'debug' }}
     runs-on: ubuntu-latest
     timeout-minutes: 25
 
@@ -106,7 +108,7 @@ jobs:
           retention-days: 30
 
       - name: Decode release keystore
-        if: inputs.build_type == 'release'
+        if: inputs.build_type == 'release-aab' || inputs.build_type == 'release-apk' || inputs.build_type == 'release-both'
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
@@ -119,15 +121,31 @@ jobs:
           printf '%s' "$KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > "$RUNNER_TEMP/my-upload-key.jks"
           echo "KEYSTORE_PATH=$RUNNER_TEMP/my-upload-key.jks" >> "$GITHUB_ENV"
 
+      - name: Build Release App Bundle (AAB)
+        if: inputs.build_type == 'release-aab' || inputs.build_type == 'release-both'
+        env:
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: gradle :app:bundleRelease --stacktrace
+
+      - name: Upload Release App Bundle (AAB)
+        if: inputs.build_type == 'release-aab' || inputs.build_type == 'release-both'
+        uses: actions/upload-artifact@v4
+        with:
+          name: aetherbend-release-aab
+          path: app/build/outputs/bundle/release/*.aab
+          if-no-files-found: error
+          retention-days: 30
+
       - name: Build Release APK
-        if: inputs.build_type == 'release'
+        if: inputs.build_type == 'release-apk' || inputs.build_type == 'release-both'
         env:
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: gradle :app:assembleRelease --stacktrace
 
       - name: Upload Release APK
-        if: inputs.build_type == 'release'
+        if: inputs.build_type == 'release-apk' || inputs.build_type == 'release-both'
         uses: actions/upload-artifact@v4
         with:
           name: aetherbend-release-apk
