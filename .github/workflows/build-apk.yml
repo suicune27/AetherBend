@@ -57,9 +57,8 @@ jobs:
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
-
-      - name: Ensure gradlew is executable
-        run: chmod +x ./gradlew
+        with:
+          gradle-version: "9.3.1"
 
       - name: Prepare debug keystore
         if: (inputs.build_type || 'debug') == 'debug'
@@ -84,7 +83,7 @@ jobs:
 
       - name: Build Debug APK
         if: (inputs.build_type || 'debug') == 'debug'
-        run: ./gradlew :app:assembleDebug --stacktrace
+        run: gradle :app:assembleDebug --stacktrace
 
       - name: Upload Debug APK
         if: (inputs.build_type || 'debug') == 'debug'
@@ -114,7 +113,7 @@ jobs:
         env:
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
-        run: ./gradlew :app:assembleRelease --stacktrace
+        run: gradle :app:assembleRelease --stacktrace
 
       - name: Upload Release APK
         if: inputs.build_type == 'release'
