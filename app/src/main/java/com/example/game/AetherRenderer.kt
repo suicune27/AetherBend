@@ -90,6 +90,7 @@ class AetherRenderer(
     private var viewAspect = 1.77f
     private var lastFrameNs = 0L
     private var lastFrameDt = 0.016f
+    private var frameCounter = 0
 
     // Shadow Map FBO (1024x1024)
     private val shadowSize = 1024
@@ -355,8 +356,10 @@ class AetherRenderer(
         Matrix.perspectiveM(projMatrix, 0, 60f + sim.fovKick, viewAspect, 0.22f, 135f)
         updateCamera()
 
-        // PASS 1: 1024x1024 Directional Shadow Map Pass
-        if (shadowsReady) {
+        // PASS 1: 1024x1024 Directional Shadow Map Pass (refreshed every other frame to cut
+        // the full arena shadow draw cost in half; a 16ms shadow lag is not visible in motion)
+        frameCounter++
+        if (shadowsReady && (frameCounter and 1) == 0) {
             renderingShadowPass = true
             GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, shadowFbo)
             GLES30.glViewport(0, 0, shadowSize, shadowSize)
@@ -461,23 +464,21 @@ class AetherRenderer(
             GLES30.glUniform1i(uBloomScene, 0)
             GLES30.glDrawArrays(GLES30.GL_TRIANGLE_STRIP, 0, 4)
 
-            // 3b. Two-pass separable ping-pong Gaussian blur
+            // 3b. Single-pass separable Gaussian blur (9-tap kernel at half-res already gives a wide soft glow)
             GLES30.glUseProgram(blurProgram)
             GLES30.glUniform1i(uBlurTex, 0)
             val texW = 1f / bloomW.coerceAtLeast(1)
             val texH = 1f / bloomH.coerceAtLeast(1)
-            for (pass in 0 until 2) {
-                // Horizontal
-                GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, bloomFbo[1])
-                GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, bloomTex[0])
-                GLES30.glUniform2f(uBlurDir, texW, 0f)
-                GLES30.glDrawArrays(GLES30.GL_TRIANGLE_STRIP, 0, 4)
-                // Vertical
-                GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, bloomFbo[0])
-                GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, bloomTex[1])
-                GLES30.glUniform2f(uBlurDir, 0f, texH)
-                GLES30.glDrawArrays(GLES30.GL_TRIANGLE_STRIP, 0, 4)
-            }
+            // Horizontal
+            GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, bloomFbo[1])
+            GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, bloomTex[0])
+            GLES30.glUniform2f(uBlurDir, texW, 0f)
+            GLES30.glDrawArrays(GLES30.GL_TRIANGLE_STRIP, 0, 4)
+            // Vertical
+            GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, bloomFbo[0])
+            GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, bloomTex[1])
+            GLES30.glUniform2f(uBlurDir, 0f, texH)
+            GLES30.glDrawArrays(GLES30.GL_TRIANGLE_STRIP, 0, 4)
 
             // 4. Composite HDR Scene + Bloom + ACES Filmic + Chromatic Punch to Screen
             GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
@@ -489,9 +490,9 @@ class AetherRenderer(
             GLES30.glActiveTexture(GLES30.GL_TEXTURE2)
             GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, bloomTex[0])
             GLES30.glUniform1i(uCompBloom, 2)
-            val bloomBoost = if (sim.playerAvatarActive) 0.48f else 0.32f
+            val bloomBoost = if (sim.playerAvatarActive) 0.40f else 0.26f
             GLES30.glUniform1f(uCompBloomStrength, bloomBoost)
-            val chroma = (sim.fovKick * 0.00050f + sim.screenShake * 0.0032f).coerceIn(0f, 0.006f)
+            val chroma = (sim.fovKick * 0.00040f + sim.screenShake * 0.0024f).coerceIn(0f, 0.0045f)
             GLES30.glUniform1f(uCompChroma, chroma)
             GLES30.glUniform1f(uCompTime, sim.simTime)
             val actionLines = (
@@ -1850,7 +1851,7 @@ class AetherRenderer(
             if (!p.active || p.trailCount < 2) continue
             val nPts = p.trailCount
             val oldest = (p.trailHead - nPts + DuelSimulation.TRAIL_LEN) % DuelSimulation.TRAIL_LEN
-            val baseHalfW = if (p.isArc) p.radius * 1.42f else p.radius * 0.92f
+            val baseHalfW = if (p.isArc) p.radius * 1.05f else p.radius * 0.62f
             val r = if (p.reflected) 1f else p.element.glGlowR
             val g = if (p.reflected) 0.94f else p.element.glGlowG
             val b = if (p.reflected) 0.42f else p.element.glGlowB
@@ -1971,7 +1972,7 @@ class AetherRenderer(
 
         GLES30.glUseProgram(particleProgram)
         GLES30.glUniformMatrix4fv(uPartVp, 1, false, vpMatrix, 0)
-        GLES30.glUniform1f(uPartScale, viewHeight * 0.98f)
+        GLES30.glUniform1f(uPartScale, viewHeight * 0.62f)
         GLES30.glUniform1f(uPartTime, sim.simTime)
 
         GLES30.glBindVertexArray(particleVao)

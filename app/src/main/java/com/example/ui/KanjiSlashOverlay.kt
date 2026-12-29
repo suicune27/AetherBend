@@ -60,8 +60,16 @@ fun KanjiSlashOverlay(
         val slashProgress = remember(data.id) { Animatable(0f) }
         val kanjiScale = remember(data.id) { Animatable(2.15f) }
         val textSlide = remember(data.id) { Animatable(-80f) }
+        // Short anime impact flash that snaps in at the start of the cut-in and fades fast.
+        val impactFlash = remember(data.id) { Animatable(if (data.isUltimate) 0.42f else 0.30f) }
 
         LaunchedEffect(data.id) {
+            launch {
+                impactFlash.animateTo(
+                    targetValue = 0f,
+                    animationSpec = tween(durationMillis = 140, easing = FastOutSlowInEasing),
+                )
+            }
             launch {
                 slashProgress.animateTo(
                     targetValue = 1f,
@@ -103,6 +111,12 @@ fun KanjiSlashOverlay(
                 // Dim vignette during ultimate Avatar State cut-ins
                 if (data.isUltimate) {
                     drawRect(color = Color.Black.copy(alpha = 0.34f * p))
+                }
+
+                // Impact flash frame
+                val flash = impactFlash.value
+                if (flash > 0.005f) {
+                    drawRect(color = Color.White.copy(alpha = flash))
                 }
 
                 // Bold diagonal sumi-e ink brush ribbon across the screen
@@ -150,6 +164,19 @@ fun KanjiSlashOverlay(
                     color = accent.copy(alpha = 0.30f * p),
                     style = Stroke(width = h * (if (data.isUltimate) 0.14f else 0.085f)),
                 )
+
+                // Thin ink slash lines for extra manga motion
+                for (k in 0 until 3) {
+                    val yOff = cy + ((k - 1) * h * 0.085f) + tilt * 0.55f
+                    val xStart = w * (0.06f + k * 0.05f)
+                    drawLine(
+                        color = accent.copy(alpha = (0.22f - k * 0.05f) * p),
+                        start = Offset(xStart, yOff + tilt * 0.55f),
+                        end = Offset(w * (0.55f + 0.38f * p) - k * w * 0.04f, yOff - tilt * 0.55f),
+                        strokeWidth = 2.5f,
+                        cap = StrokeCap.Round,
+                    )
+                }
             }
 
             // Crisp giant calligraphy kanji + angled title lockup

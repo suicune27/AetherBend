@@ -611,7 +611,7 @@ class DuelSimulation(
                 spawnParticle(
                     playerPos[0], playerPos[1] + 0.9f, playerPos[2],
                     (Random.nextFloat() - 0.5f) * 2f, 0.8f, (Random.nextFloat() - 0.5f) * 2f,
-                    0.42f, playerElement.glR, playerElement.glG, playerElement.glB, 0.35f
+                    0.24f, playerElement.glR, playerElement.glG, playerElement.glB, 0.35f
                 )
             }
         } else {
@@ -688,7 +688,7 @@ class DuelSimulation(
                 (Random.nextFloat() - 0.5f) * 1.4f + backX * 1.8f,
                 -8.5f - Random.nextFloat() * 4.5f,
                 (Random.nextFloat() - 0.5f) * 1.4f + backZ * 1.8f,
-                0.42f + Random.nextFloat() * 0.25f,
+                0.24f + Random.nextFloat() * 0.14f,
                 if (bright) el.glGlowR else el.glR,
                 if (bright) el.glGlowG else el.glG,
                 if (bright) el.glGlowB else el.glB,
@@ -1246,7 +1246,7 @@ class DuelSimulation(
                     (Random.nextFloat() - 0.5f) * 1.1f,
                     driftY,
                     (Random.nextFloat() - 0.5f) * 1.1f,
-                    if (p.isArc) 0.62f else 0.46f,
+                    if (p.isArc) 0.34f else 0.24f,
                     tr, tg, tb, 0.34f,
                     kind = sparkKind,
                 )
@@ -1627,7 +1627,7 @@ class DuelSimulation(
                 (Random.nextFloat() - 0.5f) * 0.6f,
                 1.4f + Random.nextFloat() * 1.2f,
                 (Random.nextFloat() - 0.5f) * 0.6f,
-                0.52f,
+                0.28f,
                 p.element.glGlowR, p.element.glGlowG, p.element.glGlowB,
                 1.4f,
                 kind = p.element.shaderKind,
@@ -1646,7 +1646,7 @@ class DuelSimulation(
         // Add a crisp 4-point sakuga anime impact star flare at burst core!
         spawnParticle(
             x, y, z, 0f, 0.2f, 0f,
-            1.45f,
+            0.95f,
             1f, 0.96f, 0.85f,
             0.22f,
             gravity = 0f,
@@ -1663,7 +1663,7 @@ class DuelSimulation(
                 cos(th) * cos(ph) * sp,
                 sin(ph) * sp + 1.8f,
                 sin(th) * cos(ph) * sp,
-                0.42f + Random.nextFloat() * 0.42f,
+                0.22f + Random.nextFloat() * 0.20f,
                 if (useGlow) element.glGlowR else element.glR,
                 if (useGlow) element.glGlowG else element.glG,
                 if (useGlow) element.glGlowB else element.glB,
@@ -1867,7 +1867,7 @@ class DuelSimulation(
     private fun spawnBarrierAmbientParticles(dt: Float) {
         barrierFxTimer -= dt
         if (barrierFxTimer > 0f) return
-        barrierFxTimer = 0.045f
+        barrierFxTimer = 0.07f
         for (i in 0 until MAX_BARRIERS) {
             val b = barriers[i]
             if (!b.active) continue
@@ -1886,8 +1886,8 @@ class DuelSimulation(
                         (Random.nextFloat() - 0.5f) * 1.1f,
                         3.8f + Random.nextFloat() * 3.4f,
                         (Random.nextFloat() - 0.5f) * 1.1f,
-                        0.55f + Random.nextFloat() * 0.35f,
-                        1.0f, 0.35f + Random.nextFloat() * 0.52f, 0.08f,
+                        0.20f + Random.nextFloat() * 0.16f,
+                        0.95f, 0.32f + Random.nextFloat() * 0.42f, 0.06f,
                         0.45f + Random.nextFloat() * 0.25f,
                         gravity = 1.2f,
                     )
@@ -1900,7 +1900,7 @@ class DuelSimulation(
                         (Random.nextFloat() - 0.5f) * 0.9f,
                         0.9f + Random.nextFloat() * 1.5f,
                         (Random.nextFloat() - 0.5f) * 0.9f,
-                        0.42f + Random.nextFloat() * 0.28f,
+                        0.20f + Random.nextFloat() * 0.14f,
                         0.55f, 0.92f, 1.0f,
                         0.55f + Random.nextFloat() * 0.25f,
                         gravity = -0.8f,
@@ -1914,7 +1914,7 @@ class DuelSimulation(
                         (Random.nextFloat() - 0.5f) * 1.3f,
                         0.8f + Random.nextFloat() * 1.4f,
                         (Random.nextFloat() - 0.5f) * 1.3f,
-                        0.36f + Random.nextFloat() * 0.22f,
+                        0.18f + Random.nextFloat() * 0.12f,
                         0.58f, 0.85f, 0.34f,
                         0.50f + Random.nextFloat() * 0.22f,
                         gravity = -2.8f,
@@ -1931,7 +1931,7 @@ class DuelSimulation(
                         -sin(angle) * 4.5f,
                         2.8f + Random.nextFloat() * 2.2f,
                         cos(angle) * 4.5f,
-                        0.48f + Random.nextFloat() * 0.25f,
+                        0.22f + Random.nextFloat() * 0.14f,
                         0.88f, 0.96f, 1.0f,
                         0.38f + Random.nextFloat() * 0.18f,
                         gravity = 0f,
@@ -1949,7 +1949,7 @@ class DuelSimulation(
                 if (playerBurnTick <= 0f) {
                     playerBurnTick = 0.7f
                     applyDamage(toPlayer = true, amount = 3, element = ElementType.FIRE, heavy = false, fromStatusTick = true)
-                    spawnParticle(playerPos[0], playerPos[1] + 1.2f, playerPos[2], 0f, 3.2f, 0f, 0.5f, 1f, 0.42f, 0.08f, 0.4f, 1f)
+                    spawnParticle(playerPos[0], playerPos[1] + 1.2f, playerPos[2], 0f, 3.2f, 0f, 0.24f, 1f, 0.42f, 0.08f, 0.4f, 1f)
                 }
             }
             if (playerStatusTimer <= 0f) playerStatus = ElementStatus.NONE
@@ -1961,7 +1961,7 @@ class DuelSimulation(
                 if (oppBurnTick <= 0f) {
                     oppBurnTick = 0.7f
                     applyDamage(toPlayer = false, amount = 3, element = ElementType.FIRE, heavy = false, fromStatusTick = true)
-                    spawnParticle(oppPos[0], oppPos[1] + 1.2f, oppPos[2], 0f, 3.2f, 0f, 0.5f, 1f, 0.42f, 0.08f, 0.4f, 1f)
+                    spawnParticle(oppPos[0], oppPos[1] + 1.2f, oppPos[2], 0f, 3.2f, 0f, 0.24f, 1f, 0.42f, 0.08f, 0.4f, 1f)
                 }
             }
             if (oppStatusTimer <= 0f) oppStatus = ElementStatus.NONE
