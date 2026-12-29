@@ -110,6 +110,27 @@ data class HudSnapshot(
     val damageDealt: Int = 0,
     val ultimatesUsed: Int = 0,
     val matchRank: String = "C",
+    val activeElement: ElementType = ElementType.FIRE,
+    val secondaryElement: ElementType = ElementType.WATER,
+    val swapReadyFrac: Float = 1f,
+    val swappedDuringMatch: Boolean = false,
+    val dojoBoltDone: Boolean = false,
+    val dojoSweepDone: Boolean = false,
+    val dojoWallDone: Boolean = false,
+    val dojoSlamDone: Boolean = false,
+    val dojoSwapDone: Boolean = false,
+    val dojoFlightOrDeflectDone: Boolean = false,
+    val dojoAllDone: Boolean = false,
+)
+
+data class MatchResultSummary(
+    val won: Boolean,
+    val playerHp: Int,
+    val opponentHp: Int,
+    val xpEarned: Long,
+    val reactionsCount: Int,
+    val reflectsCount: Int,
+    val swappedDuringMatch: Boolean,
 )
 
 class PracticeDummy(
@@ -141,18 +162,21 @@ data class LocalSyncPacket(
 )
 
 class DuelSimulation(
-    val playerElement: ElementType,
-    val opponentElement: ElementType,
+    var playerElement: ElementType,
+    var opponentElement: ElementType,
     val isPvp: Boolean,
     val isHost: Boolean = true,
     val aiDifficulty: AiDifficulty = AiDifficulty.MASTER,
     val isPractice: Boolean = false,
     val playerRobe: RobeStyle = RobeStyle.INDIGO,
     val playerHandGlow: HandGlowStyle = HandGlowStyle.ELEMENTAL,
+    var secondaryElement: ElementType = ElementType.entries.first { it != playerElement },
+    val arenaTheme: ArenaTheme = ArenaTheme.SKY_TEMPLE,
+    val perkStats: ElementPerkStats = ElementPerkStats(),
     private val soundAndHaptics: SoundAndHaptics? = null,
     private val onHudSnapshot: (HudSnapshot) -> Unit = {},
     private val onSyncPacket: (LocalSyncPacket) -> Unit = {},
-    private val onMatchFinished: (won: Boolean, playerHp: Int, opponentHp: Int, xpEarned: Long) -> Unit = { _, _, _, _ -> },
+    private val onMatchFinished: (MatchResultSummary) -> Unit = {},
 ) {
     companion object {
         const val MAX_PROJECTILES = 48
@@ -168,7 +192,12 @@ class DuelSimulation(
         const val DASH_SPEED = 20.5f
     }
 
-    val navGrid = ArenaNavGrid()
+    init {
+        ArenaGeometry.activeTheme = arenaTheme
+    }
+
+    val primaryElement: ElementType = playerElement
+    val navGrid = ArenaNavGrid(arenaTheme)
     val projectiles = Array(MAX_PROJECTILES) { ProjectileSlot() }
     val barriers = Array(MAX_BARRIERS) { BarrierSlot() }
     val shockwaves = Array(MAX_SHOCKWAVES) { ShockwaveSlot() }
@@ -192,6 +221,20 @@ class DuelSimulation(
     var playerArcCd = 0f
     var playerWallCd = 0f
     var playerSlamCd = 0f
+    var playerSwapCd = 0f
+    private var currentSwapMaxCd = 1.6f
+    private var currentDashMaxCd = 1.15f
+    private var currentWallMaxCd = playerElement.wallCooldown
+    var swappedDuringMatch = false
+    @Volatile var paused: Boolean = false
+    var dojoBoltDone = false
+    var dojoSweepDone = false
+    var dojoWallDone = false
+    var dojoSlamDone = false
+    var dojoSwapDone = false
+    var dojoFlightOrDeflectDone = false
+    val dojoAllDone: Boolean
+        get() = dojoBoltDone && dojoSweepDone && dojoWallDone && dojoSlamDone && dojoSwapDone && dojoFlightOrDeflectDone
     var playerDeflecting = false
     var playerLastHitWhileDeflectingTime = -10f
     var playerStanceHandSign = 1f
@@ -308,9 +351,9 @@ class DuelSimulation(
             playerYaw = 0f
             oppYaw = 0f
         }
-        playerPos[1] = ArenaGeometry.getArenaHeight(playerPos[0], playerPos[2])
-        oppPos[1] = ArenaGeometry.getArenaHeight(oppPos[0], oppPos[2])
-        showBanner(if (isPractice) "DOJO PRACTICE" else "DUEL!", playerElement, 1.3f)
+        playerPos[1] = ArenaGeometry.getArenaHeight(playerPos[0], playerPos[2], arenaTheme)
+        oppPos[1] = ArenaGeometry.getArenaHeight(oppPos[0], oppPos[2], arenaTheme)
+        showBanner(if (isPractice) "DOJO PRACTICE" else "${arenaTheme.displayName.uppercase()}!", playerElement, 1.35f)
     }
 
     fun queueDash(rightNorm: Float, forwardNorm: Float) {
@@ -373,6 +416,34 @@ class DuelSimulation(
         }
     }
 
+    fun queueElementSwap() {
+        synchronized(pendingLock) {
+            pendingActions.add { triggerPlayerElementSwap() }
+        }
+    }
+
+    private fun triggerPlayerElementSwap() {
+        if (matchEnded || playerSwapCd > 0f || secondaryElement == playerElement) return
+        val prev = playerElement
+        playerElement = secondaryElement
+        secondaryElement = prev
+        val swapCd = 1.6f * perkStats.airSwapCdMult
+        currentSwapMaxCd = swapCd
+        playerSwapCd = swapCd
+        swappedDuringMatch = true
+        dojoSwapDone = true
+        gesturesUsed++
+        playerStance = BenderStance.SWEEP
+        playerAnimTimer = 0.24f
+        soundAndHaptics?.playCast(playerElement)
+        spawnBurst(playerPos[0], playerPos[1] + 1.25f, playerPos[2], playerElement, 22, 8.8f)
+        spawnShockwaveRing(playerPos[0], playerPos[1] + 0.35f, playerPos[2], playerElement, 3.4f, false)
+        setDynamicGlow(playerPos[0], playerPos[1] + 1.45f, playerPos[2], playerElement.glGlowR, playerElement.glGlowG, playerElement.glGlowB, 4.6f)
+        showBanner("${playerElement.displayName.uppercase()} STANCE!", playerElement, 0.85f)
+        sendSyncPacket(SpellAction.NONE)
+        emitHud(force = true)
+    }
+
     private fun triggerPlayerUltimate() {
         if (matchEnded || playerUltimateCharge < 1f) return
         playerUltimateCharge = 0f
@@ -428,6 +499,7 @@ class DuelSimulation(
             if (!playerFlying) {
                 playerFlying = true
                 playerStance = BenderStance.FLY
+                dojoFlightOrDeflectDone = true
                 gesturesUsed++
                 soundAndHaptics?.playFlightIgnite()
                 showBanner("FLIGHT!", playerElement, 0.7f)
@@ -456,6 +528,7 @@ class DuelSimulation(
                 oppTargetPos[2] = state.z.toFloat()
                 oppYaw = state.yaw.toFloat()
                 oppHp = state.hp.toInt().coerceIn(0, MAX_HP)
+                opponentElement = ElementType.fromRaw(state.element)
                 oppStance = BenderStance.fromRaw(state.stance)
                 oppDeflecting = oppStance == BenderStance.DEFLECT
                 if (state.actionSeq > lastRemoteActionSeq) {
@@ -484,6 +557,7 @@ class DuelSimulation(
     }
 
     fun step(rawDt: Float) {
+        if (paused && !isPvp) return
         val clampedDt = rawDt.coerceIn(0.001f, 0.045f)
         // Drain queued input actions on GL simulation thread even during brief hitstop
         synchronized(pendingLock) {
@@ -574,6 +648,7 @@ class DuelSimulation(
         playerWallCd = (playerWallCd - dt).coerceAtLeast(0f)
         playerSlamCd = (playerSlamCd - dt).coerceAtLeast(0f)
         playerDashCd = (playerDashCd - dt).coerceAtLeast(0f)
+        playerSwapCd = (playerSwapCd - dt).coerceAtLeast(0f)
 
         if (!matchEnded) {
             updatePlayerMovement(dt)
@@ -660,11 +735,12 @@ class DuelSimulation(
             val mag = hypot(moveR, moveF)
             val chillFactor = if (playerStatus == ElementStatus.CHILL) 0.68f else 1f
             val avatarBoost = if (playerAvatarActive) 1.24f else 1f
+            val airAgilityBoost = if (playerElement == ElementType.AIR) perkStats.airMoveSpeedMult else 1f
             val speedScale = when {
                 playerDeflecting -> 0.42f
                 playerFlying -> 1.42f
                 else -> 1f
-            } * chillFactor * avatarBoost
+            } * chillFactor * avatarBoost * airAgilityBoost
             val vx = (rightX * moveR + fwdX * moveF) * (if (mag > 1f) 1f / mag else 1f) * MOVE_SPEED * speedScale
             val vz = (rightZ * moveR + fwdZ * moveF) * (if (mag > 1f) 1f / mag else 1f) * MOVE_SPEED * speedScale
             playerVel[0] = playerVel[0] * 0.72f + vx * 0.28f
@@ -676,7 +752,10 @@ class DuelSimulation(
         // Iron Man temporary dual-hand flight energy & altitude physics!
         if (playerFlying) {
             if (!playerAvatarActive) {
-                playerFlightEnergy = (playerFlightEnergy - dt * 0.25f).coerceAtLeast(0f)
+                val airEff = if (playerElement == ElementType.AIR || secondaryElement == ElementType.AIR) {
+                    perkStats.airFlightEfficiencyMult
+                } else 1f
+                playerFlightEnergy = (playerFlightEnergy - dt * 0.25f * airEff).coerceAtLeast(0f)
             }
             if (playerFlightEnergy <= 0f) {
                 playerFlying = false
@@ -960,7 +1039,9 @@ class DuelSimulation(
         playerVel[0] = dx * DASH_SPEED
         playerVel[2] = dz * DASH_SPEED
         playerDashTimer = playerElement.dashDuration
-        playerDashCd = 1.15f
+        val dashCd = 1.15f * (if (playerElement == ElementType.AIR) perkStats.airDashCdMult else 1f)
+        currentDashMaxCd = dashCd
+        playerDashCd = dashCd
         playerStance = BenderStance.DASH
         playerAnimTimer = playerElement.dashDuration
         gesturesUsed++
@@ -984,6 +1065,7 @@ class DuelSimulation(
         playerStanceHandSign *= -1f
         playerStance = BenderStance.CAST
         playerAnimTimer = 0.24f
+        dojoBoltDone = true
         gesturesUsed++
         setDynamicGlow(playerPos[0] + aim[0] * 1.4f, playerPos[1] + 1.35f, playerPos[2] + aim[2] * 1.4f, playerElement.glGlowR, playerElement.glGlowG, playerElement.glGlowB, 3.2f)
         lastAimX = aim[0]; lastAimY = aim[1]; lastAimZ = aim[2]
@@ -999,6 +1081,7 @@ class DuelSimulation(
         playerStanceHandSign = if (sweepRight) 1f else -1f
         playerStance = BenderStance.SWEEP
         playerAnimTimer = 0.36f
+        dojoSweepDone = true
         gesturesUsed++
         setDynamicGlow(playerPos[0] + aim[0] * 1.6f, playerPos[1] + 1.3f, playerPos[2] + aim[2] * 1.6f, playerElement.glGlowR, playerElement.glGlowG, playerElement.glGlowB, 3.8f)
         lastAimX = aim[0]; lastAimY = 0f; lastAimZ = aim[2]
@@ -1010,10 +1093,14 @@ class DuelSimulation(
         val fwdX = -sin(playerYaw)
         val fwdZ = -cos(playerYaw)
         val cdMul = if (playerAvatarActive) 0.6f else 1f
+        val earthCdMul = if (playerElement == ElementType.EARTH) perkStats.earthWallCdMult else 1f
         spawnBarrier(true, playerElement, playerPos, fwdX, fwdZ)
-        playerWallCd = playerElement.wallCooldown * cdMul
+        val wallCd = playerElement.wallCooldown * cdMul * earthCdMul
+        currentWallMaxCd = wallCd
+        playerWallCd = wallCd
         playerStance = BenderStance.WALL
         playerAnimTimer = 0.42f
+        dojoWallDone = true
         gesturesUsed++
         lastAimX = fwdX; lastAimY = 0f; lastAimZ = fwdZ
         sendSyncPacket(SpellAction.WALL)
@@ -1026,6 +1113,7 @@ class DuelSimulation(
         playerSlamCd = playerElement.slamCooldown * cdMul
         playerStance = BenderStance.SHOCKWAVE
         playerAnimTimer = 0.44f
+        dojoSlamDone = true
         gesturesUsed++
         sendSyncPacket(SpellAction.SHOCKWAVE)
     }
@@ -1039,6 +1127,7 @@ class DuelSimulation(
         playerDeflecting = active
         if (active) {
             playerStance = BenderStance.DEFLECT
+            dojoFlightOrDeflectDone = true
             gesturesUsed++
         } else {
             if (wasDeflecting && playerStance == BenderStance.DEFLECT) {
@@ -1049,6 +1138,11 @@ class DuelSimulation(
                 val aim = computePlayerAim()
                 spawnBolt(true, playerElement, playerPos, aim[0], aim[1], aim[2], reflected = true)
                 reflectCount++
+                if (perkStats.waterReflectHeal > 0 && (playerElement == ElementType.WATER || secondaryElement == ElementType.WATER)) {
+                    val heal = perkStats.waterReflectHeal
+                    playerHp = (playerHp + heal).coerceAtMost(MAX_HP)
+                    spawnDamagePop(playerPos[0], playerPos[1] + 2.1f, playerPos[2], "+$heal HP", 0.35f, 1.0f, 0.72f, isBig = false)
+                }
                 showBanner("REFLECT!", ElementType.AIR, 0.9f)
                 soundAndHaptics?.playReflect()
                 screenShake = 0.35f
@@ -1080,7 +1174,8 @@ class DuelSimulation(
         val nx = dirX / norm
         val ny = dirY / norm
         val nz = dirZ / norm
-        val speed = element.boltSpeed * (if (reflected) 1.38f else 1f)
+        val fireSpeedMul = if (fromPlayer && element == ElementType.FIRE) perkStats.fireBoltSpeedMult else 1f
+        val speed = element.boltSpeed * fireSpeedMul * (if (reflected) 1.38f else 1f)
         slot.active = true
         slot.fromPlayer = fromPlayer
         slot.element = element
@@ -1116,7 +1211,8 @@ class DuelSimulation(
             val a = baseAngle + offsets[i]
             val nx = cos(a)
             val nz = sin(a)
-            val speed = element.boltSpeed * 0.84f
+            val fireSpeedMul = if (fromPlayer && element == ElementType.FIRE) perkStats.fireBoltSpeedMult else 1f
+            val speed = element.boltSpeed * 0.84f * fireSpeedMul
             slot.active = true
             slot.fromPlayer = fromPlayer
             slot.element = element
@@ -1162,8 +1258,13 @@ class DuelSimulation(
         slot.halfDepth = 0.42f
         slot.targetHeight = 2.35f
         slot.currentHeight = 0.15f
-        slot.maxHp = element.wallMaxHp
-        slot.hp = element.wallMaxHp
+        val wallHpMul = when {
+            fromPlayer && element == ElementType.WATER -> perkStats.waterWallHpMult
+            fromPlayer && element == ElementType.EARTH -> perkStats.earthWallHpMult
+            else -> 1f
+        }
+        slot.maxHp = element.wallMaxHp * wallHpMul
+        slot.hp = slot.maxHp
         slot.life = 9.0f
         slot.hitFlash = 0f
         navDirty = true
@@ -1174,7 +1275,8 @@ class DuelSimulation(
     }
 
     private fun triggerShockwave(fromPlayer: Boolean, element: ElementType, origin: FloatArray, isUltimate: Boolean = false) {
-        val radiusMax = if (isUltimate) 9.8f else 6.8f
+        val earthReach = if (fromPlayer && element == ElementType.EARTH) perkStats.earthSlamRadiusMult else 1f
+        val radiusMax = (if (isUltimate) 9.8f else 6.8f) * earthReach
         val wave = allocShockwave()
         if (wave != null) {
             wave.active = true
@@ -1236,6 +1338,18 @@ class DuelSimulation(
         spawnGroundDecal(b.x, b.z, b.element, 2.2f, isBig = false)
         spawnBurst(b.x, b.y + 1.3f, b.z, b.element, 24, 9.5f, gravity = -12f)
         screenShake = (screenShake + 0.25f).coerceAtMost(0.75f)
+        // Fire Lv.3 Solar Curtain perk: erupting fire wall scorches nearby enemies!
+        if (b.fromPlayer && b.element == ElementType.FIRE && perkStats.fireWallScorch && !matchEnded) {
+            spawnShockwaveRing(b.x, b.y + 0.5f, b.z, ElementType.FIRE, 5.4f, true)
+            val dx = oppPos[0] - b.x
+            val dz = oppPos[2] - b.z
+            val d = hypot(dx, dz)
+            if (d < 5.6f && d > 0.01f) {
+                oppVel[0] += (dx / d) * 11f
+                oppVel[2] += (dz / d) * 11f
+                applyDamage(toPlayer = false, amount = 6, element = ElementType.FIRE, heavy = false, fromCombo = true)
+            }
+        }
     }
 
     private fun updateBarriers(dt: Float) {
@@ -1365,7 +1479,10 @@ class DuelSimulation(
                         triggerReactionBurst(b.x, b.y + 1.15f, b.z, reaction, p.element, b.element, fromPlayer = p.fromPlayer)
                         val ownerPos = if (b.fromPlayer) playerPos else oppPos
                         if (hypot(ownerPos[0] - b.x, ownerPos[2] - b.z) < 6.0f) {
-                            applyDamage(toPlayer = b.fromPlayer, amount = reaction.bonusDamage, element = p.element, heavy = true, fromCombo = true)
+                            val waterBonus = if (p.fromPlayer && (p.element == ElementType.WATER || b.element == ElementType.WATER)) {
+                                perkStats.waterReactionBonus
+                            } else 0
+                            applyDamage(toPlayer = b.fromPlayer, amount = reaction.bonusDamage + waterBonus, element = p.element, heavy = true, fromCombo = true)
                         }
                         if (p.fromPlayer) playerAvatarCharge = (playerAvatarCharge + 0.16f).coerceAtMost(1f)
                         else oppAvatarCharge = (oppAvatarCharge + 0.12f).coerceAtMost(1f)
@@ -1508,7 +1625,10 @@ class DuelSimulation(
             val reaction = ElementReaction.fromHitAndStatus(element, existingStatus)
             if (reaction != null) {
                 triggeredReaction = reaction
-                dmg += reaction.bonusDamage
+                val waterBonus = if (!toPlayer && (element == ElementType.WATER || existingStatus == ElementStatus.CHILL)) {
+                    perkStats.waterReactionBonus
+                } else 0
+                dmg += reaction.bonusDamage + waterBonus
                 comboCount++
                 if (comboCount > maxCombo) maxCombo = comboCount
                 reactionCount++
@@ -1529,7 +1649,7 @@ class DuelSimulation(
             } else {
                 // Earth CRACK boosts incoming damage 25%
                 if (existingStatus == ElementStatus.CRACK) dmg = (dmg * 1.25f).toInt()
-                // Inflict elemental status (short 2.8s duration)
+                // Inflict elemental status (short 2.8s duration, extended by Water Lv.2 Glacial Edge)
                 val inflicted = when (element) {
                     ElementType.FIRE -> ElementStatus.BURN
                     ElementType.WATER -> ElementStatus.CHILL
@@ -1539,12 +1659,17 @@ class DuelSimulation(
                 if (toPlayer && !playerDeflecting) {
                     playerStatus = inflicted; playerStatusTimer = 2.8f; playerBurnTick = 0.7f
                 } else if (!toPlayer && !oppDeflecting) {
-                    oppStatus = inflicted; oppStatusTimer = 2.8f; oppBurnTick = 0.7f
+                    val chillMul = if (inflicted == ElementStatus.CHILL) perkStats.waterChillDurationMult else 1f
+                    oppStatus = inflicted; oppStatusTimer = 2.8f * chillMul; oppBurnTick = 0.7f
                 }
             }
         }
 
         if (toPlayer) {
+            // Earth Lv.5 Seismic Core: 10% damage reduction while grounded in Earth stance
+            if (!playerFlying && playerElement == ElementType.EARTH) {
+                dmg = (dmg * perkStats.earthGroundedDamageMult).toInt().coerceAtLeast(1)
+            }
             if (playerDeflecting && !fromStatusTick) {
                 dmg = (dmg * 0.35f).toInt().coerceAtLeast(1)
                 playerLastHitWhileDeflectingTime = simTime
@@ -1573,8 +1698,9 @@ class DuelSimulation(
             oppHp = (oppHp - dmg).coerceAtLeast(0)
             damageDealt += dmg
             oppHitFlash = if (fromStatusTick) 0.45f else 1f
-            playerAvatarCharge = (playerAvatarCharge + if (heavy) 0.15f else 0.08f).coerceAtMost(1f)
-            playerUltimateCharge = (playerUltimateCharge + if (heavy) 0.20f else 0.11f).coerceAtMost(1f)
+            val fireChargeMul = if (element == ElementType.FIRE) perkStats.fireChargeMult else 1f
+            playerAvatarCharge = (playerAvatarCharge + (if (heavy) 0.15f else 0.08f) * fireChargeMul).coerceAtMost(1f)
+            playerUltimateCharge = (playerUltimateCharge + (if (heavy) 0.20f else 0.11f) * fireChargeMul).coerceAtMost(1f)
             if (dmg > 0 && !fromStatusTick) {
                 if (triggeredReaction == null) {
                     comboCount++
@@ -1645,7 +1771,17 @@ class DuelSimulation(
         showBanner(if (won) "VICTORY" else "DEFEAT", if (won) playerElement else opponentElement, 5f)
         soundAndHaptics?.playMatchEnd(won)
         emitHud(force = true)
-        onMatchFinished(won, playerHp, oppHp, xp)
+        onMatchFinished(
+            MatchResultSummary(
+                won = won,
+                playerHp = playerHp,
+                opponentHp = oppHp,
+                xpEarned = xp,
+                reactionsCount = reactionCount,
+                reflectsCount = reflectCount,
+                swappedDuringMatch = swappedDuringMatch,
+            )
+        )
     }
 
     private fun rebuildNavObstacles() {
@@ -1723,8 +1859,9 @@ class DuelSimulation(
     private fun spawnAmbientArenaParticles(dt: Float) {
         ambientTimer -= dt
         if (ambientTimer > 0f) return
-        ambientTimer = 0.09f
-        val p = ArenaGeometry.pillars[Random.nextInt(ArenaGeometry.pillars.size)]
+        ambientTimer = if (arenaTheme == ArenaTheme.SKY_TEMPLE) 0.09f else 0.065f
+        val activePillars = ArenaGeometry.pillarsFor(arenaTheme)
+        val p = activePillars[Random.nextInt(activePillars.size)]
         val angle = Random.nextFloat() * 6.283f
         val r = p.radius * 0.85f
         spawnParticle(
@@ -1739,6 +1876,41 @@ class DuelSimulation(
             1.4f,
             kind = p.element.shaderKind,
         )
+        // Arena-specific atmosphere motes (arctic snowfall or volcanic rising embers)
+        when (arenaTheme) {
+            ArenaTheme.FROST_PEAK -> {
+                val sx = (Random.nextFloat() - 0.5f) * 28f
+                val sz = (Random.nextFloat() - 0.5f) * 28f
+                spawnParticle(
+                    sx, 7.5f + Random.nextFloat() * 3.5f, sz,
+                    0.85f + (Random.nextFloat() - 0.5f) * 0.6f,
+                    -1.45f - Random.nextFloat() * 0.7f,
+                    (Random.nextFloat() - 0.5f) * 0.6f,
+                    0.18f + Random.nextFloat() * 0.14f,
+                    0.78f, 0.96f, 1.0f,
+                    3.4f,
+                    gravity = 0f,
+                    kind = 1f,
+                )
+            }
+            ArenaTheme.MAGMA_FORGE -> {
+                val ex = (Random.nextFloat() - 0.5f) * 28f
+                val ez = (Random.nextFloat() - 0.5f) * 28f
+                val hot = Random.nextFloat() < 0.5f
+                spawnParticle(
+                    ex, 0.25f + Random.nextFloat() * 0.6f, ez,
+                    (Random.nextFloat() - 0.5f) * 1.1f,
+                    2.4f + Random.nextFloat() * 2.2f,
+                    (Random.nextFloat() - 0.5f) * 1.1f,
+                    0.16f + Random.nextFloat() * 0.14f,
+                    1.0f, if (hot) 0.72f else 0.30f, if (hot) 0.18f else 0.05f,
+                    2.2f,
+                    gravity = 0.25f,
+                    kind = 0f,
+                )
+            }
+            ArenaTheme.SKY_TEMPLE -> {}
+        }
     }
 
     private fun spawnBurst(
@@ -1954,8 +2126,8 @@ class DuelSimulation(
                 matchTimeSec = simTime,
                 isDeflecting = playerDeflecting,
                 isThirdPerson = thirdPerson,
-                dashReadyFrac = (1f - (playerDashCd / 1.15f)).coerceIn(0f, 1f),
-                wallReadyFrac = (1f - (playerWallCd / playerElement.wallCooldown)).coerceIn(0f, 1f),
+                dashReadyFrac = (1f - (playerDashCd / currentDashMaxCd.coerceAtLeast(0.1f))).coerceIn(0f, 1f),
+                wallReadyFrac = (1f - (playerWallCd / currentWallMaxCd.coerceAtLeast(0.1f))).coerceIn(0f, 1f),
                 slamReadyFrac = (1f - (playerSlamCd / playerElement.slamCooldown)).coerceIn(0f, 1f),
                 clashCount = clashCount,
                 reflectCount = reflectCount,
@@ -1985,6 +2157,17 @@ class DuelSimulation(
                 damageDealt = damageDealt,
                 ultimatesUsed = ultimatesUsed,
                 matchRank = rank,
+                activeElement = playerElement,
+                secondaryElement = secondaryElement,
+                swapReadyFrac = (1f - (playerSwapCd / currentSwapMaxCd.coerceAtLeast(0.1f))).coerceIn(0f, 1f),
+                swappedDuringMatch = swappedDuringMatch,
+                dojoBoltDone = dojoBoltDone,
+                dojoSweepDone = dojoSweepDone,
+                dojoWallDone = dojoWallDone,
+                dojoSlamDone = dojoSlamDone,
+                dojoSwapDone = dojoSwapDone,
+                dojoFlightOrDeflectDone = dojoFlightOrDeflectDone,
+                dojoAllDone = dojoAllDone,
             )
         )
     }

@@ -187,6 +187,7 @@ class DuelSurfaceView(
                 KeyEvent.KEYCODE_V -> sim.queueFlightToggle()
                 KeyEvent.KEYCODE_X -> sim.queueAvatarState()
                 KeyEvent.KEYCODE_U -> sim.queueUltimate()
+                KeyEvent.KEYCODE_TAB -> sim.queueElementSwap()
             }
         }
         return true

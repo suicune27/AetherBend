@@ -72,10 +72,13 @@ class AetherRepository(
                 Result.success(existing)
             } else {
                 val cleanName = sanitizeName(defaultName)
+                val defaultSecondary = ElementType.entries.first { it != favoriteElement && it.isFreeByDefault }
                 val payload = mapOf(
                     "userId" to uid,
                     "displayName" to cleanName,
                     "favoriteElement" to favoriteElement.name,
+                    "secondaryElement" to defaultSecondary.name,
+                    "preferredArena" to com.example.game.ArenaTheme.SKY_TEMPLE.name,
                     "fireXp" to 0L,
                     "earthXp" to 0L,
                     "waterXp" to 0L,
@@ -87,6 +90,14 @@ class AetherRepository(
                     "robeStyle" to "INDIGO",
                     "handGlowStyle" to "ELEMENTAL",
                     "activeTitle" to "INITIATE",
+                    "winStreak" to 0L,
+                    "bestStreak" to 0L,
+                    "dailyDate" to com.example.game.DailyTrials.todayKey(),
+                    "dailyWins" to 0L,
+                    "dailyReactions" to 0L,
+                    "dailyReflects" to 0L,
+                    "dailyClaimedMask" to 0L,
+                    "dojoTrialDone" to false,
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp(),
                 )
@@ -97,9 +108,12 @@ class AetherRepository(
                         userId = uid,
                         displayName = cleanName,
                         favoriteElement = favoriteElement.name,
+                        secondaryElement = defaultSecondary.name,
+                        preferredArena = com.example.game.ArenaTheme.SKY_TEMPLE.name,
                         robeStyle = "INDIGO",
                         handGlowStyle = "ELEMENTAL",
                         activeTitle = "INITIATE",
+                        dailyDate = com.example.game.DailyTrials.todayKey(),
                     )
                 )
             }
@@ -153,6 +167,50 @@ class AetherRepository(
         }
     }
 
+    suspend fun updateElementLoadout(
+        primary: ElementType,
+        secondary: ElementType,
+    ): Result<Unit> {
+        var path = "benders"
+        return try {
+            val uid = requireUserId()
+            path = "benders/$uid"
+            db.collection("benders").document(uid).update(
+                mapOf(
+                    "favoriteElement" to primary.name,
+                    "secondaryElement" to secondary.name,
+                    "updatedAt" to FieldValue.serverTimestamp(),
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updatePreferredArena(arena: com.example.game.ArenaTheme): Result<Unit> {
+        var path = "benders"
+        return try {
+            val uid = requireUserId()
+            path = "benders/$uid"
+            db.collection("benders").document(uid).update(
+                mapOf(
+                    "preferredArena" to arena.name,
+                    "updatedAt" to FieldValue.serverTimestamp(),
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
     suspend fun updateLoadout(
         robeStyle: com.example.game.RobeStyle,
         handGlowStyle: com.example.game.HandGlowStyle,
@@ -179,31 +237,127 @@ class AetherRepository(
         }
     }
 
+    private fun xpFieldFor(element: ElementType): String = when (element) {
+        ElementType.FIRE -> "fireXp"
+        ElementType.EARTH -> "earthXp"
+        ElementType.WATER -> "waterXp"
+        ElementType.AIR -> "airXp"
+    }
+
     suspend fun recordMatchResult(
-        element: ElementType,
+        primaryElement: ElementType,
+        secondaryElement: ElementType,
+        swappedDuringMatch: Boolean,
         won: Boolean,
         xpEarned: Long,
-    ): Result<Unit> {
+        reactionsCount: Int,
+        reflectsCount: Int,
+        currentProfile: BenderProfile?,
+    ): Result<Long> {
         var path = "benders"
         return try {
             val uid = requireUserId()
-            val safeXp = xpEarned.coerceIn(0L, 1000L)
             path = "benders/$uid"
-            val elementField = when (element) {
-                ElementType.FIRE -> "fireXp"
-                ElementType.EARTH -> "earthXp"
-                ElementType.WATER -> "waterXp"
-                ElementType.AIR -> "airXp"
-            }
+            val prevStreak = currentProfile?.winStreak ?: 0L
+            val prevBest = currentProfile?.bestStreak ?: 0L
+            val newStreak = if (won) (prevStreak + 1L).coerceAtMost(10000L) else 0L
+            val newBest = maxOf(prevBest, newStreak).coerceAtMost(10000L)
+            val streakBonus = if (won) com.example.game.ElementMastery.streakBonusXp(newStreak) else 0L
+            val totalGain = (xpEarned + streakBonus).coerceIn(0L, 1200L)
+
+            val today = com.example.game.DailyTrials.todayKey()
+            val sameDay = currentProfile?.dailyDate == today
+            val baseWins = if (sameDay) (currentProfile?.dailyWins ?: 0L) else 0L
+            val baseReactions = if (sameDay) (currentProfile?.dailyReactions ?: 0L) else 0L
+            val baseReflects = if (sameDay) (currentProfile?.dailyReflects ?: 0L) else 0L
+            val baseMask = if (sameDay) (currentProfile?.dailyClaimedMask ?: 0L) else 0L
+
             val updates = mutableMapOf<String, Any>(
-                "favoriteElement" to element.name,
-                elementField to FieldValue.increment(safeXp),
-                "totalXp" to FieldValue.increment(safeXp),
+                "favoriteElement" to primaryElement.name,
+                "secondaryElement" to secondaryElement.name,
+                "totalXp" to FieldValue.increment(totalGain),
                 (if (won) "wins" else "losses") to FieldValue.increment(1L),
+                "winStreak" to newStreak,
+                "bestStreak" to newBest,
+                "dailyDate" to today,
+                "dailyWins" to (baseWins + if (won) 1L else 0L).coerceAtMost(1000L),
+                "dailyReactions" to (baseReactions + reactionsCount.coerceAtLeast(0).toLong()).coerceAtMost(1000L),
+                "dailyReflects" to (baseReflects + reflectsCount.coerceAtLeast(0).toLong()).coerceAtMost(1000L),
+                "dailyClaimedMask" to baseMask.coerceIn(0L, 7L),
+                "updatedAt" to FieldValue.serverTimestamp(),
+            )
+
+            if (swappedDuringMatch && secondaryElement != primaryElement) {
+                val primaryShare = (totalGain * 7L) / 10L
+                val secondaryShare = totalGain - primaryShare
+                updates[xpFieldFor(primaryElement)] = FieldValue.increment(primaryShare)
+                updates[xpFieldFor(secondaryElement)] = FieldValue.increment(secondaryShare)
+            } else {
+                updates[xpFieldFor(primaryElement)] = FieldValue.increment(totalGain)
+            }
+
+            db.collection("benders").document(uid).update(updates).await()
+            Result.success(streakBonus)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun claimDailyTrial(
+        trialIndex: Int,
+        rewardElement: ElementType,
+        currentProfile: BenderProfile,
+    ): Result<Long> {
+        var path = "benders"
+        return try {
+            val uid = requireUserId()
+            val today = com.example.game.DailyTrials.todayKey()
+            val def = com.example.game.DailyTrials.trials.getOrNull(trialIndex)
+                ?: return Result.failure(IllegalArgumentException("Invalid trial index."))
+            if (!com.example.game.DailyTrials.canClaim(currentProfile, trialIndex, today)) {
+                return Result.failure(IllegalStateException("Trial not ready to claim."))
+            }
+            path = "benders/$uid"
+            val newMask = (currentProfile.dailyClaimedMask or def.bitMask).coerceIn(0L, 7L)
+            val updates = mapOf<String, Any>(
+                xpFieldFor(rewardElement) to FieldValue.increment(def.rewardXp),
+                "totalXp" to FieldValue.increment(def.rewardXp),
+                "dailyDate" to today,
+                "dailyClaimedMask" to newMask,
                 "updatedAt" to FieldValue.serverTimestamp(),
             )
             db.collection("benders").document(uid).update(updates).await()
-            Result.success(Unit)
+            Result.success(def.rewardXp)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun recordDojoTrialCompleted(
+        rewardElement: ElementType,
+        currentProfile: BenderProfile?,
+    ): Result<Long> {
+        if (currentProfile?.dojoTrialDone == true) return Result.success(0L)
+        var path = "benders"
+        return try {
+            val uid = requireUserId()
+            path = "benders/$uid"
+            val bonus = com.example.game.DailyTrials.DOJO_COMPLETION_BONUS_XP
+            db.collection("benders").document(uid).update(
+                mapOf<String, Any>(
+                    xpFieldFor(rewardElement) to FieldValue.increment(bonus),
+                    "totalXp" to FieldValue.increment(bonus),
+                    "dojoTrialDone" to true,
+                    "updatedAt" to FieldValue.serverTimestamp(),
+                )
+            ).await()
+            Result.success(bonus)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -249,7 +403,11 @@ class AetherRepository(
         }
     }
 
-    suspend fun createRoom(hostName: String, hostElement: ElementType): Result<DuelRoom> {
+    suspend fun createRoom(
+        hostName: String,
+        hostElement: ElementType,
+        arenaTheme: com.example.game.ArenaTheme = com.example.game.ArenaTheme.SKY_TEMPLE,
+    ): Result<DuelRoom> {
         var path = "rooms"
         return try {
             val uid = requireUserId()
@@ -261,6 +419,7 @@ class AetherRepository(
                 "hostUid" to uid,
                 "hostName" to cleanName,
                 "hostElement" to hostElement.name,
+                "arenaId" to arenaTheme.name,
                 "status" to "WAITING",
                 "memberUids" to listOf(uid),
                 "hostHp" to 100L,
@@ -276,6 +435,7 @@ class AetherRepository(
                     hostUid = uid,
                     hostName = cleanName,
                     hostElement = hostElement.name,
+                    arenaId = arenaTheme.name,
                     status = "WAITING",
                     memberUids = listOf(uid),
                     hostHp = 100L,

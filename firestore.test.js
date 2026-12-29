@@ -76,12 +76,33 @@ test("Bender create/update/leaderboard rules enforce ownership and schema", asyn
   // Reject future timestamp
   await assertFails(bobDb.collection("benders").doc(BOB_UID).set(makeBender(BOB_UID, "Bob", { updatedAt: new Date(Date.now() + 60000) })));
 
-  // Valid partial update by owner
+  // Valid partial update by owner including secondaryElement, preferredArena, daily trials, streak
   await assertSucceeds(aliceDb.collection("benders").doc(ALICE_UID).update({
     fireXp: 120,
-    totalXp: 120,
+    waterXp: 50,
+    totalXp: 170,
     wins: 1,
+    secondaryElement: "WATER",
+    preferredArena: "FROST_PEAK",
+    winStreak: 1,
+    bestStreak: 1,
+    dailyDate: "2026-12-29",
+    dailyWins: 1,
+    dailyReactions: 2,
+    dailyReflects: 1,
+    dailyClaimedMask: 1,
+    dojoTrialDone: true,
     updatedAt: new Date(Date.now() - 500),
+  }));
+
+  // Reject invalid arena or out-of-range dailyClaimedMask
+  await assertFails(aliceDb.collection("benders").doc(ALICE_UID).update({
+    preferredArena: "INVALID_ARENA",
+    updatedAt: new Date(Date.now() - 400),
+  }));
+  await assertFails(aliceDb.collection("benders").doc(ALICE_UID).update({
+    dailyClaimedMask: 99,
+    updatedAt: new Date(Date.now() - 400),
   }));
 
   // Reject cross-user update
@@ -101,12 +122,13 @@ test("PvP room lifecycle and live duel state isolation", async () => {
   const eveDb = testEnv.authenticatedContext(EVE_UID).firestore();
   const past = new Date(Date.now() - 3000);
 
-  // Host creates WAITING room
+  // Host creates WAITING room with arenaId
   await assertSucceeds(aliceDb.collection("rooms").doc(ROOM_CODE).set({
     roomCode: ROOM_CODE,
     hostUid: ALICE_UID,
     hostName: "Alice",
     hostElement: "FIRE",
+    arenaId: "MAGMA_FORGE",
     status: "WAITING",
     memberUids: [ALICE_UID],
     hostHp: 100,
@@ -153,10 +175,11 @@ test("PvP room lifecycle and live duel state isolation", async () => {
   await assertSucceeds(bobDb.collection("rooms").doc(ROOM_CODE).collection("states").doc(ALICE_UID).get());
   await assertFails(eveDb.collection("rooms").doc(ROOM_CODE).collection("states").doc(ALICE_UID).get());
 
-  // Host updates position & triggers BOLT
+  // Host swaps element & triggers BOLT mid-duel
   await assertSucceeds(aliceDb.collection("rooms").doc(ROOM_CODE).collection("states").doc(ALICE_UID).update({
     x: 1.5,
     z: 8.5,
+    element: "WATER",
     actionSeq: 1,
     actionType: "BOLT",
     stance: "CAST",

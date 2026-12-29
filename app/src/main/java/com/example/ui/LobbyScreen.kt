@@ -27,6 +27,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.Air
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Checkroom
 import androidx.compose.material.icons.filled.Close
@@ -38,7 +39,10 @@ import androidx.compose.material.icons.filled.Landscape
 import androidx.compose.material.icons.filled.LocalFireDepartment
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Public
+import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.WaterDrop
+import androidx.compose.material.icons.filled.Whatshot
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -70,7 +74,11 @@ import com.example.R
 import com.example.data.BenderProfile
 import com.example.data.UiState
 import com.example.game.AiDifficulty
+import com.example.game.ArenaTheme
 import com.example.game.BenderTitle
+import com.example.game.DailyTrials
+import com.example.game.ElementMastery
+import com.example.game.ElementReaction
 import com.example.game.ElementType
 import com.example.ui.theme.AetherGold
 import com.example.ui.theme.BasaltSurfaceElevated
@@ -84,14 +92,19 @@ import com.example.ui.theme.TextSecondary
 fun LobbyScreen(
     profileState: UiState<BenderProfile>,
     selectedElement: ElementType,
+    secondaryElement: ElementType,
+    arenaTheme: ArenaTheme,
     aiDifficulty: AiDifficulty,
     busy: Boolean,
     statusMessage: String?,
     onSelectElement: (ElementType) -> Unit,
+    onCycleSecondaryElement: () -> Unit,
+    onCycleArenaTheme: () -> Unit,
     onSelectDifficulty: (AiDifficulty) -> Unit,
     onPlaySolo: () -> Unit,
     onStartPractice: () -> Unit,
     onOpenPrivateInvite: () -> Unit,
+    onOpenMastery: () -> Unit,
     onOpenLeaderboard: () -> Unit,
     onOpenEditName: () -> Unit,
     onOpenWardrobe: () -> Unit,
@@ -103,6 +116,7 @@ fun LobbyScreen(
     val wins = profile?.wins ?: 0L
     val totalXp = profile?.totalXp ?: 0L
     val airUnlocked = ElementType.AIR.isUnlocked(wins, totalXp)
+    val claimableDailyCount = DailyTrials.claimableCount(profile)
 
     val bgPlaceholder = if (LocalInspectionMode.current) {
         painterResource(R.drawable.img_lobby_hero_bg_1798548978480)
@@ -195,11 +209,59 @@ fun LobbyScreen(
                         }
                     }
 
-                    // Right: Leaderboard + Sign Out
+                    // Right: Mastery + Leaderboard + Sign Out
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = ObsidianVoid.copy(alpha = 0.62f),
+                            border = BorderStroke(
+                                1.dp,
+                                if (claimableDailyCount > 0) AetherGold else selectedElement.primaryColor.copy(alpha = 0.65f),
+                            ),
+                            modifier = Modifier
+                                .height(48.dp)
+                                .clickable(onClick = onOpenMastery)
+                                .testTag("open_mastery_button"),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 11.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            ) {
+                                Icon(
+                                    Icons.Filled.AutoAwesome,
+                                    contentDescription = stringResource(R.string.cd_mastery_trials),
+                                    tint = AetherGold,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Text(
+                                    text = "Mastery",
+                                    color = TextPrimary,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                                if (claimableDailyCount > 0) {
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier
+                                            .size(18.dp)
+                                            .clip(CircleShape)
+                                            .background(AetherGold),
+                                    ) {
+                                        Text(
+                                            text = "$claimableDailyCount",
+                                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                                            color = ObsidianVoid,
+                                            fontWeight = FontWeight.Black,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
                         Surface(
                             shape = RoundedCornerShape(14.dp),
                             color = ObsidianVoid.copy(alpha = 0.62f),
@@ -303,53 +365,34 @@ fun LobbyScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.Bottom,
                 ) {
-                    ActiveElementShowcasePill(
-                        element = selectedElement,
-                        xpForElement = when (selectedElement) {
-                            ElementType.FIRE -> profile?.fireXp ?: 0L
-                            ElementType.WATER -> profile?.waterXp ?: 0L
-                            ElementType.EARTH -> profile?.earthXp ?: 0L
-                            ElementType.AIR -> profile?.airXp ?: 0L
-                        },
-                    )
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.Bottom,
+                    ) {
+                        ActiveElementShowcasePill(
+                            element = selectedElement,
+                            xpForElement = when (selectedElement) {
+                                ElementType.FIRE -> profile?.fireXp ?: 0L
+                                ElementType.WATER -> profile?.waterXp ?: 0L
+                                ElementType.EARTH -> profile?.earthXp ?: 0L
+                                ElementType.AIR -> profile?.airXp ?: 0L
+                            },
+                        )
+                        SecondaryElementPill(
+                            primary = selectedElement,
+                            secondary = secondaryElement,
+                            onClick = onCycleSecondaryElement,
+                        )
+                    }
 
-                    if (!airUnlocked) {
-                        Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = ObsidianVoid.copy(alpha = 0.66f),
-                            border = BorderStroke(1.dp, ElementType.AIR.primaryColor.copy(alpha = 0.45f)),
-                            modifier = Modifier.clickable { onSelectElement(ElementType.AIR) },
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                Icon(
-                                    Icons.Filled.Lock,
-                                    contentDescription = "Air unlock requirement",
-                                    tint = ElementType.AIR.primaryColor,
-                                    modifier = Modifier.size(16.dp),
-                                )
-                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                    Text(
-                                        text = "AIR UNLOCK • $wins/3W or $totalXp/300 XP",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = ElementType.AIR.glowColor,
-                                        fontWeight = FontWeight.Bold,
-                                    )
-                                    LinearProgressIndicator(
-                                        progress = { ElementType.AIR.unlockProgressFraction(wins, totalXp) },
-                                        color = ElementType.AIR.primaryColor,
-                                        trackColor = BasaltSurfaceElevated.copy(alpha = 0.6f),
-                                        modifier = Modifier
-                                            .width(136.dp)
-                                            .height(4.dp)
-                                            .clip(RoundedCornerShape(99.dp)),
-                                    )
-                                }
-                            }
-                        }
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.Bottom,
+                    ) {
+                        ArenaThemePill(
+                            arenaTheme = arenaTheme,
+                            onClick = onCycleArenaTheme,
+                        )
                     }
                 }
             }
@@ -372,6 +415,7 @@ fun LobbyScreen(
                     ElementTile(
                         element = ElementType.FIRE,
                         selected = selectedElement == ElementType.FIRE,
+                        isSecondary = secondaryElement == ElementType.FIRE,
                         unlocked = ElementType.FIRE.isUnlocked(wins, totalXp),
                         wins = wins,
                         totalXp = totalXp,
@@ -384,6 +428,7 @@ fun LobbyScreen(
                     ElementTile(
                         element = ElementType.WATER,
                         selected = selectedElement == ElementType.WATER,
+                        isSecondary = secondaryElement == ElementType.WATER,
                         unlocked = ElementType.WATER.isUnlocked(wins, totalXp),
                         wins = wins,
                         totalXp = totalXp,
@@ -396,6 +441,7 @@ fun LobbyScreen(
                     ElementTile(
                         element = ElementType.EARTH,
                         selected = selectedElement == ElementType.EARTH,
+                        isSecondary = secondaryElement == ElementType.EARTH,
                         unlocked = ElementType.EARTH.isUnlocked(wins, totalXp),
                         wins = wins,
                         totalXp = totalXp,
@@ -408,6 +454,7 @@ fun LobbyScreen(
                     ElementTile(
                         element = ElementType.AIR,
                         selected = selectedElement == ElementType.AIR,
+                        isSecondary = secondaryElement == ElementType.AIR,
                         unlocked = airUnlocked,
                         wins = wins,
                         totalXp = totalXp,
@@ -660,6 +707,25 @@ private fun ProfileGlassPill(
                                 color = Color(0xFF34D399),
                                 fontWeight = FontWeight.SemiBold,
                             )
+                            if (p.winStreak >= 2L) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                                ) {
+                                    Icon(
+                                        Icons.Filled.Whatshot,
+                                        contentDescription = "Win streak",
+                                        tint = Color(0xFFFF8C42),
+                                        modifier = Modifier.size(11.dp),
+                                    )
+                                    Text(
+                                        text = "${p.winStreak}",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                                        color = Color(0xFFFFB26B),
+                                        fontWeight = FontWeight.ExtraBold,
+                                    )
+                                }
+                            }
                         }
                     }
 
@@ -696,7 +762,8 @@ private fun ActiveElementShowcasePill(
     element: ElementType,
     xpForElement: Long,
 ) {
-    val level = (xpForElement / 250L) + 1L
+    val level = ElementMastery.levelForXp(xpForElement)
+    val perksUnlocked = ElementMastery.perksFor(element).count { level >= it.levelRequired }
     Surface(
         shape = RoundedCornerShape(16.dp),
         color = ObsidianVoid.copy(alpha = 0.62f),
@@ -734,9 +801,9 @@ private fun ActiveElementShowcasePill(
                         fontWeight = FontWeight.ExtraBold,
                     )
                     Text(
-                        text = "${element.shortTag} • Lv.$level",
+                        text = if (perksUnlocked > 0) "Lv.$level • $perksUnlocked Perk${if (perksUnlocked > 1) "s" else ""}" else "${element.shortTag} • Lv.$level",
                         style = MaterialTheme.typography.labelSmall,
-                        color = TextSecondary,
+                        color = if (perksUnlocked > 0) AetherGold else TextSecondary,
                     )
                 }
                 Row(
@@ -747,6 +814,93 @@ private fun ActiveElementShowcasePill(
                     MiniStatBar("SPD", element.boltSpeed / 36f, element.glowColor)
                     MiniStatBar("WALL", element.wallMaxHp / 72f, element.primaryColor)
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SecondaryElementPill(
+    primary: ElementType,
+    secondary: ElementType,
+    onClick: () -> Unit,
+) {
+    val reaction = ElementReaction.fromElements(primary, secondary)
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = ObsidianVoid.copy(alpha = 0.64f),
+        border = BorderStroke(1.dp, secondary.glowColor.copy(alpha = 0.60f)),
+        modifier = Modifier
+            .height(54.dp)
+            .clickable(onClick = onClick)
+            .testTag("cycle_secondary_button"),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Icon(
+                Icons.Filled.SwapHoriz,
+                contentDescription = stringResource(R.string.cd_cycle_secondary),
+                tint = AetherGold,
+                modifier = Modifier.size(18.dp),
+            )
+            Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                Text(
+                    text = "2ND • ${secondary.displayName.uppercase()}",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = secondary.glowColor,
+                    fontWeight = FontWeight.ExtraBold,
+                )
+                Text(
+                    text = reaction?.title ?: "DUAL SWAP",
+                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
+                    color = reaction?.accentColor ?: TextSecondary,
+                    fontWeight = FontWeight.Bold,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ArenaThemePill(
+    arenaTheme: ArenaTheme,
+    onClick: () -> Unit,
+) {
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = ObsidianVoid.copy(alpha = 0.66f),
+        border = BorderStroke(1.2.dp, arenaTheme.accentColor.copy(alpha = 0.72f)),
+        modifier = Modifier
+            .height(54.dp)
+            .clickable(onClick = onClick)
+            .testTag("cycle_arena_button"),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Icon(
+                Icons.Filled.Public,
+                contentDescription = stringResource(R.string.cd_cycle_arena),
+                tint = arenaTheme.accentColor,
+                modifier = Modifier.size(19.dp),
+            )
+            Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                Text(
+                    text = "ARENA • ${arenaTheme.displayName.uppercase()}",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = arenaTheme.accentColor,
+                    fontWeight = FontWeight.ExtraBold,
+                )
+                Text(
+                    text = arenaTheme.tacticalTag,
+                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
+                    color = TextSecondary,
+                )
             }
         }
     }
@@ -779,6 +933,7 @@ private fun MiniStatBar(label: String, fraction: Float, color: Color) {
 private fun ElementTile(
     element: ElementType,
     selected: Boolean,
+    isSecondary: Boolean,
     unlocked: Boolean,
     wins: Long,
     totalXp: Long,
@@ -794,6 +949,7 @@ private fun ElementTile(
     val borderColor = when {
         !unlocked -> StoneBorder.copy(alpha = 0.65f)
         selected -> element.glowColor
+        isSecondary -> AetherGold.copy(alpha = 0.72f)
         else -> element.primaryColor.copy(alpha = 0.42f)
     }
     val bgBrush = when {
@@ -874,6 +1030,19 @@ private fun ElementTile(
                             tint = element.glowColor,
                             modifier = Modifier.size(16.dp),
                         )
+                    } else if (isSecondary) {
+                        Surface(
+                            shape = RoundedCornerShape(4.dp),
+                            color = AetherGold.copy(alpha = 0.24f),
+                        ) {
+                            Text(
+                                text = "2ND",
+                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 8.sp),
+                                color = AetherGold,
+                                fontWeight = FontWeight.Black,
+                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp),
+                            )
+                        }
                     } else {
                         Surface(
                             shape = RoundedCornerShape(4.dp),

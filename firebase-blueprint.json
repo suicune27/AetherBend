@@ -50,6 +50,63 @@
           "type": "boolean",
           "description": "Whether this bender appears on the global leaderboard."
         },
+        "secondaryElement": {
+          "type": "string",
+          "enum": ["FIRE", "EARTH", "WATER", "AIR"],
+          "description": "Equipped secondary element for mid-duel stance swapping."
+        },
+        "preferredArena": {
+          "type": "string",
+          "enum": ["SKY_TEMPLE", "FROST_PEAK", "MAGMA_FORGE"],
+          "description": "Selected 3D duel arena theme."
+        },
+        "robeStyle": {
+          "type": "string",
+          "enum": ["INDIGO", "CRIMSON", "JADE", "GILDED"],
+          "description": "Equipped bender robe style."
+        },
+        "handGlowStyle": {
+          "type": "string",
+          "enum": ["ELEMENTAL", "SOLAR", "SAKURA", "SPIRIT"],
+          "description": "Equipped POV hand aura glow style."
+        },
+        "activeTitle": {
+          "type": "string",
+          "enum": ["INITIATE", "FLAME_WALKER", "WAVE_DANCER", "STONE_BREAKER", "SKY_SOVEREIGN"],
+          "description": "Equipped bender title."
+        },
+        "winStreak": {
+          "type": "integer",
+          "description": "Current consecutive duel win streak."
+        },
+        "bestStreak": {
+          "type": "integer",
+          "description": "Highest achieved consecutive duel win streak."
+        },
+        "dailyDate": {
+          "type": "string",
+          "description": "Calendar day key (YYYY-MM-DD) for daily bending trial counters."
+        },
+        "dailyWins": {
+          "type": "integer",
+          "description": "Duel victories recorded on dailyDate."
+        },
+        "dailyReactions": {
+          "type": "integer",
+          "description": "Elemental reactions triggered on dailyDate."
+        },
+        "dailyReflects": {
+          "type": "integer",
+          "description": "Spell reflections landed on dailyDate."
+        },
+        "dailyClaimedMask": {
+          "type": "integer",
+          "description": "Bitmask (0-7) of claimed daily bending trial rewards."
+        },
+        "dojoTrialDone": {
+          "type": "boolean",
+          "description": "Whether the player completed the interactive Dojo gesture trial."
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time",
@@ -98,6 +155,11 @@
           "type": "string",
           "enum": ["FIRE", "EARTH", "WATER", "AIR"],
           "description": "Element chosen by host."
+        },
+        "arenaId": {
+          "type": "string",
+          "enum": ["SKY_TEMPLE", "FROST_PEAK", "MAGMA_FORGE"],
+          "description": "3D arena selected by host for the PvP match."
         },
         "guestUid": {
           "type": "string",

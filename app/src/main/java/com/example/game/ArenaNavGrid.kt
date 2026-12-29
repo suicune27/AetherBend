@@ -11,6 +11,7 @@ import kotlin.math.min
  * so the Solo AI Master Bot actively flanks around player-raised Barrier Walls and climbs ramps.
  */
 class ArenaNavGrid(
+    private val arenaTheme: ArenaTheme = ArenaTheme.SKY_TEMPLE,
     private val gridSize: Int = 33,
     private val worldExtent: Float = 17.6f,
 ) {
@@ -42,8 +43,8 @@ class ArenaNavGrid(
                 val idx = gz * gridSize + gx
                 val wx = cellToWorldX(gx)
                 val wz = cellToWorldZ(gz)
-                staticBlocked[idx] = ArenaGeometry.isStaticBlocked(wx, wz, margin = 0.78f)
-                val h = ArenaGeometry.getArenaHeight(wx, wz)
+                staticBlocked[idx] = ArenaGeometry.isStaticBlocked(wx, wz, margin = 0.78f, theme = arenaTheme)
+                val h = ArenaGeometry.getArenaHeight(wx, wz, theme = arenaTheme)
                 // Prefer high-ground sanctuary slightly when flanking
                 elevationBonus[idx] = if (h > 0.3f) 0.85f else 1.0f
             }

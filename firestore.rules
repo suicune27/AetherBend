@@ -31,6 +31,10 @@ service cloud.firestore {
       return el in ['FIRE', 'EARTH', 'WATER', 'AIR'];
     }
 
+    function isValidArena(arena) {
+      return arena in ['SKY_TEMPLE', 'FROST_PEAK', 'MAGMA_FORGE'];
+    }
+
     function isValidStance(stance) {
       return stance in ['IDLE', 'CAST', 'SWEEP', 'WALL', 'SHOCKWAVE', 'DEFLECT', 'DASH', 'FLY'];
     }
@@ -47,6 +51,8 @@ service cloud.firestore {
       return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
              data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 40 &&
              isValidElement(data.favoriteElement) &&
+             (!('secondaryElement' in data) || isValidElement(data.secondaryElement)) &&
+             (!('preferredArena' in data) || isValidArena(data.preferredArena)) &&
              data.fireXp is int && data.fireXp >= 0 && data.fireXp <= 10000000 &&
              data.earthXp is int && data.earthXp >= 0 && data.earthXp <= 10000000 &&
              data.waterXp is int && data.waterXp >= 0 && data.waterXp <= 10000000 &&
@@ -58,6 +64,14 @@ service cloud.firestore {
              (!('robeStyle' in data) || data.robeStyle in ['INDIGO', 'CRIMSON', 'JADE', 'GILDED']) &&
              (!('handGlowStyle' in data) || data.handGlowStyle in ['ELEMENTAL', 'SOLAR', 'SAKURA', 'SPIRIT']) &&
              (!('activeTitle' in data) || data.activeTitle in ['INITIATE', 'FLAME_WALKER', 'WAVE_DANCER', 'STONE_BREAKER', 'SKY_SOVEREIGN']) &&
+             (!('winStreak' in data) || (data.winStreak is int && data.winStreak >= 0 && data.winStreak <= 10000)) &&
+             (!('bestStreak' in data) || (data.bestStreak is int && data.bestStreak >= 0 && data.bestStreak <= 10000)) &&
+             (!('dailyDate' in data) || (data.dailyDate is string && data.dailyDate.size() <= 16)) &&
+             (!('dailyWins' in data) || (data.dailyWins is int && data.dailyWins >= 0 && data.dailyWins <= 1000)) &&
+             (!('dailyReactions' in data) || (data.dailyReactions is int && data.dailyReactions >= 0 && data.dailyReactions <= 1000)) &&
+             (!('dailyReflects' in data) || (data.dailyReflects is int && data.dailyReflects >= 0 && data.dailyReflects <= 1000)) &&
+             (!('dailyClaimedMask' in data) || (data.dailyClaimedMask is int && data.dailyClaimedMask >= 0 && data.dailyClaimedMask <= 7)) &&
+             (!('dojoTrialDone' in data) || data.dojoTrialDone is bool) &&
              isValidTimestamp(data.createdAt) &&
              isValidTimestamp(data.updatedAt);
     }
@@ -67,6 +81,7 @@ service cloud.firestore {
              data.hostUid is string && data.hostUid.size() >= 1 && data.hostUid.size() <= 128 &&
              data.hostName is string && data.hostName.size() >= 1 && data.hostName.size() <= 40 &&
              isValidElement(data.hostElement) &&
+             (!('arenaId' in data) || isValidArena(data.arenaId)) &&
              (!('guestUid' in data) || (data.guestUid is string && data.guestUid.size() >= 1 && data.guestUid.size() <= 128)) &&
              (!('guestName' in data) || (data.guestName is string && data.guestName.size() >= 1 && data.guestName.size() <= 40)) &&
              (!('guestElement' in data) || isValidElement(data.guestElement)) &&
@@ -116,9 +131,13 @@ service cloud.firestore {
                        ]) &&
                        incoming().keys().hasOnly([
                          'userId', 'displayName', 'favoriteElement',
+                         'secondaryElement', 'preferredArena',
                          'fireXp', 'earthXp', 'waterXp', 'airXp', 'totalXp',
                          'wins', 'losses', 'publicProfile',
                          'robeStyle', 'handGlowStyle', 'activeTitle',
+                         'winStreak', 'bestStreak',
+                         'dailyDate', 'dailyWins', 'dailyReactions', 'dailyReflects', 'dailyClaimedMask',
+                         'dojoTrialDone',
                          'createdAt', 'updatedAt'
                        ]) &&
                        isValidBender(incoming()) &&
@@ -128,7 +147,10 @@ service cloud.firestore {
                        incoming().airXp == 0 &&
                        incoming().totalXp == 0 &&
                        incoming().wins == 0 &&
-                       incoming().losses == 0;
+                       incoming().losses == 0 &&
+                       (!('winStreak' in incoming()) || incoming().winStreak == 0) &&
+                       (!('bestStreak' in incoming()) || incoming().bestStreak == 0) &&
+                       (!('dailyClaimedMask' in incoming()) || incoming().dailyClaimedMask == 0);
 
       allow update: if isSignedIn() &&
                        isValidId(userId) &&
@@ -137,10 +159,13 @@ service cloud.firestore {
                        incoming().userId == existing().userId &&
                        incoming().createdAt == existing().createdAt &&
                        incoming().diff(existing()).affectedKeys().hasOnly([
-                         'displayName', 'favoriteElement',
+                         'displayName', 'favoriteElement', 'secondaryElement', 'preferredArena',
                          'fireXp', 'earthXp', 'waterXp', 'airXp', 'totalXp',
                          'wins', 'losses', 'publicProfile',
                          'robeStyle', 'handGlowStyle', 'activeTitle',
+                         'winStreak', 'bestStreak',
+                         'dailyDate', 'dailyWins', 'dailyReactions', 'dailyReflects', 'dailyClaimedMask',
+                         'dojoTrialDone',
                          'updatedAt'
                        ]);
 
@@ -166,7 +191,7 @@ service cloud.firestore {
                          'status', 'memberUids', 'hostHp', 'guestHp', 'createdAt', 'updatedAt'
                        ]) &&
                        incoming().keys().hasOnly([
-                         'roomCode', 'hostUid', 'hostName', 'hostElement',
+                         'roomCode', 'hostUid', 'hostName', 'hostElement', 'arenaId',
                          'status', 'memberUids', 'hostHp', 'guestHp', 'createdAt', 'updatedAt'
                        ]) &&
                        isValidRoom(incoming());

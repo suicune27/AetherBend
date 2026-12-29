@@ -30,16 +30,22 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ExitToApp
+import androidx.compose.material.icons.automirrored.filled.HelpOutline
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Air
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Bolt
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.FlashOn
 import androidx.compose.material.icons.filled.FlightLand
 import androidx.compose.material.icons.filled.FlightTakeoff
+import androidx.compose.material.icons.filled.RadioButtonUnchecked
 import androidx.compose.material.icons.filled.Replay
 import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.Terrain
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.filled.WaterDrop
@@ -91,6 +97,7 @@ import com.example.game.ElementUltimateMeta
 import com.example.game.HudSnapshot
 import com.example.game.JoystickUiState
 import com.example.game.LocalSyncPacket
+import com.example.game.MatchResultSummary
 import com.example.game.ScreenDamagePop
 import com.example.game.SoundAndHaptics
 import com.example.ui.theme.AetherGold
@@ -110,17 +117,29 @@ fun DuelArenaScreen(
     config: ActiveDuelConfig,
     remoteState: LiveDuelState?,
     onPushSyncPacket: (LocalSyncPacket) -> Unit,
-    onMatchFinished: (won: Boolean, playerHp: Int, opponentHp: Int, xpEarned: Long) -> Unit,
+    onMatchFinished: (MatchResultSummary) -> Unit,
     onRematch: () -> Unit,
     onExitToLobby: () -> Unit,
+    onDojoTrialCompleted: () -> Unit = {},
+    dojoTrialAlreadyClaimed: Boolean = false,
 ) {
     BackHandler { onExitToLobby() }
     val context = LocalContext.current
     val mainHandler = remember { Handler(Looper.getMainLooper()) }
-    var hud by remember(config.duelId) { mutableStateOf(HudSnapshot()) }
+    var hud by remember(config.duelId) {
+        mutableStateOf(
+            HudSnapshot(
+                activeElement = config.playerElement,
+                secondaryElement = config.secondaryElement,
+            )
+        )
+    }
     var joystick by remember(config.duelId) { mutableStateOf(JoystickUiState()) }
     var damagePops by remember(config.duelId) { mutableStateOf<List<ScreenDamagePop>>(emptyList()) }
     var muted by remember { mutableStateOf(false) }
+    var showMoveList by remember { mutableStateOf(false) }
+    var dojoCollapsed by remember { mutableStateOf(false) }
+    var dojoCallbackFired by remember(config.duelId) { mutableStateOf(false) }
 
     val sound = remember(config.duelId) { SoundAndHaptics(context) }
     val sim = remember(config.duelId) {
@@ -133,6 +152,9 @@ fun DuelArenaScreen(
             aiDifficulty = config.aiDifficulty,
             playerRobe = config.playerRobe,
             playerHandGlow = config.playerHandGlow,
+            secondaryElement = config.secondaryElement,
+            arenaTheme = config.arenaTheme,
+            perkStats = config.perkStats,
             soundAndHaptics = sound,
             onHudSnapshot = { snapshot -> hud = snapshot },
             onSyncPacket = onPushSyncPacket,
@@ -144,12 +166,26 @@ fun DuelArenaScreen(
         if (remoteState != null) sim.applyRemoteState(remoteState)
     }
 
+    LaunchedEffect(showMoveList) {
+        sim.paused = showMoveList
+    }
+
+    LaunchedEffect(hud.dojoAllDone) {
+        if (config.isPractice && hud.dojoAllDone && !dojoCallbackFired) {
+            dojoCallbackFired = true
+            onDojoTrialCompleted()
+        }
+    }
+
     DisposableEffect(config.duelId) {
         onDispose {
             mainHandler.removeCallbacksAndMessages(null)
             sound.release()
         }
     }
+
+    val activeEl = hud.activeElement
+    val secondaryEl = hud.secondaryElement
 
     Box(modifier = Modifier.fillMaxSize().background(ObsidianVoid)) {
         // Full-bleed 60 FPS OpenGL ES 3.0 Arena
@@ -192,7 +228,7 @@ fun DuelArenaScreen(
 
         // Dynamic translucent virtual joystick ring (left movement zone)
         if (joystick.active && !hud.matchEnded) {
-            val ringColor = config.playerElement.glowColor
+            val ringColor = activeEl.glowColor
             Canvas(modifier = Modifier.fillMaxSize()) {
                 val origin = Offset(joystick.originX, joystick.originY)
                 val thumb = Offset(joystick.thumbX, joystick.thumbY)
@@ -243,7 +279,7 @@ fun DuelArenaScreen(
                     .background(
                         when {
                             hud.avatarActive -> AetherGold.copy(alpha = 0.72f)
-                            hud.isDeflecting -> config.playerElement.glowColor.copy(alpha = 0.35f)
+                            hud.isDeflecting -> activeEl.glowColor.copy(alpha = 0.35f)
                             else -> Color.White.copy(alpha = 0.42f)
                         }
                     )
@@ -298,9 +334,9 @@ fun DuelArenaScreen(
         ) {
             // Player HP Bar
             HealthBarCard(
-                label = "YOU • ${config.playerElement.displayName.uppercase()}",
+                label = "YOU • ${activeEl.displayName.uppercase()}",
                 hp = hud.playerHp,
-                accent = if (hud.avatarActive) AetherGold else config.playerElement.primaryColor,
+                accent = if (hud.avatarActive) AetherGold else activeEl.primaryColor,
                 badge = when {
                     hud.avatarActive -> "AVATAR"
                     hud.isFlying -> "FLIGHT"
@@ -331,6 +367,17 @@ fun DuelArenaScreen(
                         fontWeight = FontWeight.Bold,
                         modifier = Modifier.padding(horizontal = 8.dp),
                     )
+                    IconButton(
+                        onClick = { showMoveList = true },
+                        modifier = Modifier.testTag("open_movelist_button"),
+                    ) {
+                        Icon(
+                            Icons.AutoMirrored.Filled.HelpOutline,
+                            contentDescription = stringResource(R.string.cd_move_list),
+                            tint = AetherGold,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
                     IconButton(
                         onClick = { sim.toggleCameraMode() },
                         modifier = Modifier.testTag("camera_toggle_button"),
@@ -422,6 +469,21 @@ fun DuelArenaScreen(
             }
         }
 
+        // Interactive 6-Step Practice Dojo Mastery Trial Checklist
+        if (config.isPractice && !hud.matchEnded) {
+            DojoTrialChecklistCard(
+                hud = hud,
+                collapsed = dojoCollapsed,
+                alreadyClaimed = dojoTrialAlreadyClaimed,
+                onToggleCollapse = { dojoCollapsed = !dojoCollapsed },
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .windowInsetsPadding(WindowInsets.safeDrawing)
+                    .padding(top = 74.dp, start = 16.dp)
+                    .testTag("dojo_trial_card"),
+            )
+        }
+
         // Live Anime Combo Grade Badge (C / B / A / S / SS)
         val gradeColor = CombatGrading.rankColor(hud.comboGrade)
         AnimatedVisibility(
@@ -496,16 +558,16 @@ fun DuelArenaScreen(
                         icon = Icons.Filled.Bolt,
                         contentDescription = "Dash cooldown",
                         readyFrac = hud.dashReadyFrac,
-                        color = config.playerElement.glowColor,
+                        color = activeEl.glowColor,
                     )
                     // Iron Man Dual-Hand Temporary Flight Button
                     Surface(
                         onClick = { sim.queueFlightToggle() },
                         shape = RoundedCornerShape(12.dp),
-                        color = if (hud.isFlying) config.playerElement.primaryColor.copy(alpha = 0.90f) else ObsidianVoid.copy(alpha = 0.66f),
+                        color = if (hud.isFlying) activeEl.primaryColor.copy(alpha = 0.90f) else ObsidianVoid.copy(alpha = 0.66f),
                         border = BorderStroke(
                             1.5.dp,
-                            if (hud.isFlying) config.playerElement.glowColor else AetherGold.copy(alpha = 0.72f),
+                            if (hud.isFlying) activeEl.glowColor else AetherGold.copy(alpha = 0.72f),
                         ),
                         modifier = Modifier
                             .size(48.dp)
@@ -524,7 +586,7 @@ fun DuelArenaScreen(
                             )
                             LinearProgressIndicator(
                                 progress = { hud.flightEnergy.coerceIn(0f, 1f) },
-                                color = if (hud.isFlying) ObsidianVoid else config.playerElement.glowColor,
+                                color = if (hud.isFlying) ObsidianVoid else activeEl.glowColor,
                                 trackColor = if (hud.isFlying) ObsidianVoid.copy(alpha = 0.25f) else BasaltSurfaceElevated,
                                 modifier = Modifier.fillMaxWidth().height(3.dp).clip(RoundedCornerShape(99.dp)),
                             )
@@ -571,21 +633,16 @@ fun DuelArenaScreen(
                         }
                     }
                     // Dedicated Elemental Ultimate Attack Button
-                    val ultMeta = ElementUltimateMeta.forElement(config.playerElement)
+                    val ultMeta = ElementUltimateMeta.forElement(activeEl)
                     val ultReady = hud.ultimateCharge >= 0.999f
-                    val ultIcon = when (config.playerElement) {
-                        ElementType.FIRE -> Icons.Filled.Whatshot
-                        ElementType.WATER -> Icons.Filled.WaterDrop
-                        ElementType.EARTH -> Icons.Filled.Terrain
-                        ElementType.AIR -> Icons.Filled.Air
-                    }
+                    val ultIcon = elementVectorIcon(activeEl)
                     Surface(
                         onClick = { if (ultReady) sim.queueUltimate() },
                         shape = RoundedCornerShape(12.dp),
-                        color = if (ultReady) config.playerElement.primaryColor.copy(alpha = 0.92f) else ObsidianVoid.copy(alpha = 0.66f),
+                        color = if (ultReady) activeEl.primaryColor.copy(alpha = 0.92f) else ObsidianVoid.copy(alpha = 0.66f),
                         border = BorderStroke(
                             1.5.dp,
-                            if (ultReady) Color.White.copy(alpha = 0.94f) else config.playerElement.glowColor.copy(alpha = 0.55f),
+                            if (ultReady) Color.White.copy(alpha = 0.94f) else activeEl.glowColor.copy(alpha = 0.55f),
                         ),
                         modifier = Modifier
                             .size(48.dp)
@@ -603,12 +660,12 @@ fun DuelArenaScreen(
                                 } else {
                                     "${ultMeta.title} charging ${(hud.ultimateCharge * 100).toInt()} percent"
                                 },
-                                tint = if (ultReady) ObsidianVoid else config.playerElement.glowColor,
+                                tint = if (ultReady) ObsidianVoid else activeEl.glowColor,
                                 modifier = Modifier.size(22.dp),
                             )
                             LinearProgressIndicator(
                                 progress = { hud.ultimateCharge.coerceIn(0f, 1f) },
-                                color = if (ultReady) ObsidianVoid else config.playerElement.glowColor,
+                                color = if (ultReady) ObsidianVoid else activeEl.glowColor,
                                 trackColor = if (ultReady) ObsidianVoid.copy(alpha = 0.25f) else BasaltSurfaceElevated,
                                 modifier = Modifier.fillMaxWidth().height(3.dp).clip(RoundedCornerShape(99.dp)),
                             )
@@ -616,12 +673,60 @@ fun DuelArenaScreen(
                     }
                 }
 
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.Bottom,
+                ) {
+                    // Mid-Duel Dual-Element Swap Button
+                    val swapReady = hud.swapReadyFrac >= 0.99f
+                    Surface(
+                        onClick = { if (swapReady) sim.queueElementSwap() },
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (swapReady) secondaryEl.containerColor.copy(alpha = 0.88f) else ObsidianVoid.copy(alpha = 0.66f),
+                        border = BorderStroke(
+                            1.5.dp,
+                            if (swapReady) secondaryEl.glowColor else StoneBorder,
+                        ),
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("swap_element_button"),
+                    ) {
+                        Column(
+                            modifier = Modifier.fillMaxSize().padding(horizontal = 5.dp, vertical = 5.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.Center,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.SwapHoriz,
+                                    contentDescription = stringResource(R.string.cd_swap_element),
+                                    tint = if (swapReady) AetherGold else TextMuted,
+                                    modifier = Modifier.size(13.dp),
+                                )
+                                Icon(
+                                    imageVector = elementVectorIcon(secondaryEl),
+                                    contentDescription = "Swap to ${secondaryEl.displayName}",
+                                    tint = if (swapReady) secondaryEl.glowColor else TextMuted,
+                                    modifier = Modifier.size(19.dp),
+                                )
+                            }
+                            LinearProgressIndicator(
+                                progress = { hud.swapReadyFrac.coerceIn(0f, 1f) },
+                                color = if (swapReady) secondaryEl.glowColor else TextMuted,
+                                trackColor = BasaltSurfaceElevated,
+                                modifier = Modifier.fillMaxWidth().height(3.dp).clip(RoundedCornerShape(99.dp)),
+                            )
+                        }
+                    }
+
                     IconCooldownPip(
                         icon = Icons.Filled.Shield,
                         contentDescription = "Wall cooldown",
                         readyFrac = hud.wallReadyFrac,
-                        color = config.playerElement.primaryColor,
+                        color = activeEl.primaryColor,
                     )
                     IconCooldownPip(
                         icon = Icons.Filled.FlashOn,
@@ -673,7 +778,11 @@ fun DuelArenaScreen(
                                 letterSpacing = 3.sp,
                             )
                             Text(
-                                text = "+${hud.xpEarned} ${config.playerElement.displayName} XP earned",
+                                text = if (hud.swappedDuringMatch) {
+                                    "+${hud.xpEarned} XP (${config.playerElement.displayName}/${config.secondaryElement.displayName})"
+                                } else {
+                                    "+${hud.xpEarned} ${config.playerElement.displayName} XP earned"
+                                },
                                 style = MaterialTheme.typography.titleSmall,
                                 color = config.playerElement.glowColor,
                                 fontWeight = FontWeight.Bold,
@@ -759,6 +868,106 @@ fun DuelArenaScreen(
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(if (config.isPvp) "Done" else "Rematch", fontWeight = FontWeight.Bold)
                         }
+                    }
+                }
+            }
+        }
+
+        if (showMoveList) {
+            MoveListOverlay(
+                isPvp = config.isPvp,
+                onDismiss = { showMoveList = false },
+            )
+        }
+    }
+}
+
+private fun elementVectorIcon(element: ElementType): ImageVector = when (element) {
+    ElementType.FIRE -> Icons.Filled.Whatshot
+    ElementType.WATER -> Icons.Filled.WaterDrop
+    ElementType.EARTH -> Icons.Filled.Terrain
+    ElementType.AIR -> Icons.Filled.Air
+}
+
+@Composable
+private fun DojoTrialChecklistCard(
+    hud: HudSnapshot,
+    collapsed: Boolean,
+    alreadyClaimed: Boolean,
+    onToggleCollapse: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val steps = listOf(
+        "Tap Right: Bolt" to hud.dojoBoltDone,
+        "Swipe L/R: Wide Arc" to hud.dojoSweepDone,
+        "Swipe Up: Barrier Wall" to hud.dojoWallDone,
+        "Swipe Down: Ground Slam" to hud.dojoSlamDone,
+        "Swap Button: 2nd Element" to hud.dojoSwapDone,
+        "Flight or Hold Deflect" to hud.dojoFlightOrDeflectDone,
+    )
+    val doneCount = steps.count { it.second }
+
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = BasaltSurface.copy(alpha = 0.78f),
+        border = BorderStroke(1.2.dp, if (hud.dojoAllDone) AetherGold else StoneBorder.copy(alpha = 0.85f)),
+        modifier = modifier.width(210.dp),
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+            verticalArrangement = Arrangement.spacedBy(3.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column {
+                    Text(
+                        text = if (hud.dojoAllDone) "TRIAL MASTERED!" else "DOJO TRIAL ($doneCount/6)",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = AetherGold,
+                        fontWeight = FontWeight.ExtraBold,
+                    )
+                    if (!alreadyClaimed) {
+                        Text(
+                            text = if (hud.dojoAllDone) "+150 XP Awarded ✓" else "Complete for +150 XP",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (hud.dojoAllDone) Color(0xFF34D399) else TextSecondary,
+                            fontSize = 10.sp,
+                        )
+                    }
+                }
+                IconButton(
+                    onClick = onToggleCollapse,
+                    modifier = Modifier.testTag("toggle_dojo_checklist_button"),
+                ) {
+                    Icon(
+                        imageVector = if (collapsed) Icons.Filled.ExpandMore else Icons.Filled.ExpandLess,
+                        contentDescription = if (collapsed) "Expand Dojo trial checklist" else "Collapse Dojo trial checklist",
+                        tint = TextSecondary,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+            }
+            if (!collapsed) {
+                steps.forEach { (label, done) ->
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Icon(
+                            imageVector = if (done) Icons.Filled.CheckCircle else Icons.Filled.RadioButtonUnchecked,
+                            contentDescription = null,
+                            tint = if (done) AetherGold else TextMuted,
+                            modifier = Modifier.size(14.dp),
+                        )
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (done) TextPrimary else TextSecondary,
+                            fontWeight = if (done) FontWeight.Bold else FontWeight.Normal,
+                        )
                     }
                 }
             }

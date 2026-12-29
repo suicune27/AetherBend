@@ -32,4 +32,9 @@
     <string name="cd_element_water">Select Water element</string>
     <string name="cd_element_earth">Select Earth element</string>
     <string name="cd_element_air">Select Air element</string>
+    <string name="cd_move_list">Open controls and elemental reactions guide</string>
+    <string name="cd_swap_element">Swap active bending element</string>
+    <string name="cd_mastery_trials">Open element mastery perks and daily trials</string>
+    <string name="cd_cycle_arena">Cycle 3D duel arena</string>
+    <string name="cd_cycle_secondary">Cycle secondary bending element</string>
 </resources>

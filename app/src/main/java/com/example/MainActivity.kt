@@ -27,7 +27,13 @@ import com.example.data.AetherRepository
 import com.example.data.BenderProfile
 import com.example.data.UiState
 import com.example.game.AiDifficulty
+import com.example.game.ArenaTheme
+import com.example.game.DailyTrials
+import com.example.game.ElementMastery
+import com.example.game.ElementPerkStats
 import com.example.game.ElementType
+import com.example.game.HandGlowStyle
+import com.example.game.RobeStyle
 import com.example.ui.ActiveDuelConfig
 import com.example.ui.AetherViewModel
 import com.example.ui.AuthScreen
@@ -36,6 +42,7 @@ import com.example.ui.EditNameDialog
 import com.example.ui.GameScreen
 import com.example.ui.LeaderboardDialog
 import com.example.ui.LobbyScreen
+import com.example.ui.MasteryTrialsDialog
 import com.example.ui.PrivateInviteDialog
 import com.example.ui.WaitingRoomScreen
 import com.example.ui.WardrobeDialog
@@ -119,11 +126,16 @@ private fun TestGameRoot(
 ) {
     var screen by remember { mutableStateOf(GameScreen.LOBBY) }
     var selectedElement by remember { mutableStateOf(ElementType.FIRE) }
+    var secondaryElement by remember { mutableStateOf(ElementType.WATER) }
+    var arenaTheme by remember { mutableStateOf(ArenaTheme.SKY_TEMPLE) }
     var aiDifficulty by remember { mutableStateOf(AiDifficulty.MASTER) }
     var duelIdCounter by remember { mutableStateOf(0L) }
     var activeDuel by remember { mutableStateOf<ActiveDuelConfig?>(null) }
     var statusMessage by remember { mutableStateOf<String?>(null) }
     var showEditName by remember { mutableStateOf(false) }
+    var showMastery by remember { mutableStateOf(false) }
+    var showWardrobe by remember { mutableStateOf(false) }
+    var showPrivateInvite by remember { mutableStateOf(false) }
     var testProfile by remember {
         mutableStateOf(
             BenderProfile(
@@ -131,9 +143,14 @@ private fun TestGameRoot(
                 userId = "local_test",
                 displayName = "Test Bender",
                 favoriteElement = ElementType.FIRE.name,
+                secondaryElement = ElementType.WATER.name,
+                preferredArena = ArenaTheme.SKY_TEMPLE.name,
             )
         )
     }
+
+    fun unlockedChoices(primary: ElementType): List<ElementType> =
+        ElementType.entries.filter { it != primary && it.isUnlocked(testProfile.wins, testProfile.totalXp) }
 
     fun launchSolo() {
         val oppEl = ElementType.entries.filter { it != selectedElement }.random()
@@ -143,11 +160,14 @@ private fun TestGameRoot(
             isPvp = false,
             isHost = true,
             playerElement = selectedElement,
+            secondaryElement = secondaryElement,
             opponentElement = oppEl,
             opponentName = "AI ${aiDifficulty.label}",
             aiDifficulty = aiDifficulty,
-            playerRobe = com.example.game.RobeStyle.fromRaw(testProfile.robeStyle),
-            playerHandGlow = com.example.game.HandGlowStyle.fromRaw(testProfile.handGlowStyle),
+            arenaTheme = arenaTheme,
+            perkStats = ElementPerkStats.fromProfile(testProfile),
+            playerRobe = RobeStyle.fromRaw(testProfile.robeStyle),
+            playerHandGlow = HandGlowStyle.fromRaw(testProfile.handGlowStyle),
         )
         screen = GameScreen.DUEL
     }
@@ -160,12 +180,15 @@ private fun TestGameRoot(
             isPvp = false,
             isHost = true,
             playerElement = selectedElement,
+            secondaryElement = secondaryElement,
             opponentElement = oppEl,
             opponentName = "Dummy",
             aiDifficulty = AiDifficulty.MASTER,
             isPractice = true,
-            playerRobe = com.example.game.RobeStyle.fromRaw(testProfile.robeStyle),
-            playerHandGlow = com.example.game.HandGlowStyle.fromRaw(testProfile.handGlowStyle),
+            arenaTheme = arenaTheme,
+            perkStats = ElementPerkStats.fromProfile(testProfile),
+            playerRobe = RobeStyle.fromRaw(testProfile.robeStyle),
+            playerHandGlow = HandGlowStyle.fromRaw(testProfile.handGlowStyle),
         )
         screen = GameScreen.DUEL
     }
@@ -183,23 +206,25 @@ private fun TestGameRoot(
             isHost = true,
             roomCode = code,
             playerElement = selectedElement,
+            secondaryElement = secondaryElement,
             opponentElement = rivalElement,
             opponentName = "$rivalName [$code]",
             aiDifficulty = difficulty,
-            playerRobe = com.example.game.RobeStyle.fromRaw(testProfile.robeStyle),
-            playerHandGlow = com.example.game.HandGlowStyle.fromRaw(testProfile.handGlowStyle),
+            arenaTheme = arenaTheme,
+            perkStats = ElementPerkStats.fromProfile(testProfile),
+            playerRobe = RobeStyle.fromRaw(testProfile.robeStyle),
+            playerHandGlow = HandGlowStyle.fromRaw(testProfile.handGlowStyle),
         )
         screen = GameScreen.DUEL
     }
-
-    var showWardrobe by remember { mutableStateOf(false) }
-    var showPrivateInvite by remember { mutableStateOf(false) }
 
     when (screen) {
         GameScreen.LOBBY, GameScreen.WAITING_ROOM -> {
             LobbyScreen(
                 profileState = UiState.Success(testProfile),
                 selectedElement = selectedElement,
+                secondaryElement = secondaryElement,
+                arenaTheme = arenaTheme,
                 aiDifficulty = aiDifficulty,
                 busy = false,
                 statusMessage = statusMessage,
@@ -208,14 +233,35 @@ private fun TestGameRoot(
                     if (!el.isUnlocked(testProfile.wins, testProfile.totalXp)) {
                         statusMessage = "Unlock ${el.displayName}: Win ${el.unlockWinsRequired} duels or earn ${el.unlockXpRequired} XP (${testProfile.wins}/${el.unlockWinsRequired} W • ${testProfile.totalXp}/${el.unlockXpRequired} XP)"
                     } else {
+                        val prev = selectedElement
                         selectedElement = el
-                        testProfile = testProfile.copy(favoriteElement = el.name)
+                        if (secondaryElement == el) {
+                            secondaryElement = if (prev != el) prev else unlockedChoices(el).firstOrNull() ?: ElementType.WATER
+                        }
+                        testProfile = testProfile.copy(
+                            favoriteElement = el.name,
+                            secondaryElement = secondaryElement.name,
+                        )
                     }
+                },
+                onCycleSecondaryElement = {
+                    val choices = unlockedChoices(selectedElement)
+                    if (choices.isNotEmpty()) {
+                        val next = choices[(choices.indexOf(secondaryElement) + 1) % choices.size]
+                        secondaryElement = next
+                        testProfile = testProfile.copy(secondaryElement = next.name)
+                    }
+                },
+                onCycleArenaTheme = {
+                    val next = arenaTheme.next()
+                    arenaTheme = next
+                    testProfile = testProfile.copy(preferredArena = next.name)
                 },
                 onSelectDifficulty = { aiDifficulty = it },
                 onPlaySolo = { launchSolo() },
                 onStartPractice = { launchPractice() },
                 onOpenPrivateInvite = { showPrivateInvite = true },
+                onOpenMastery = { showMastery = true },
                 onOpenLeaderboard = {
                     statusMessage = "Sign in with Google to view the global leaderboard."
                 },
@@ -233,22 +279,59 @@ private fun TestGameRoot(
                     config = config,
                     remoteState = null,
                     onPushSyncPacket = {},
-                    onMatchFinished = { won, _, _, xpEarned ->
+                    dojoTrialAlreadyClaimed = testProfile.dojoTrialDone,
+                    onDojoTrialCompleted = {
+                        if (!testProfile.dojoTrialDone) {
+                            val bonus = DailyTrials.DOJO_COMPLETION_BONUS_XP
+                            val p = testProfile
+                            testProfile = p.copy(
+                                fireXp = p.fireXp + if (config.playerElement == ElementType.FIRE) bonus else 0L,
+                                earthXp = p.earthXp + if (config.playerElement == ElementType.EARTH) bonus else 0L,
+                                waterXp = p.waterXp + if (config.playerElement == ElementType.WATER) bonus else 0L,
+                                airXp = p.airXp + if (config.playerElement == ElementType.AIR) bonus else 0L,
+                                totalXp = p.totalXp + bonus,
+                                dojoTrialDone = true,
+                            )
+                            statusMessage = "DOJO MASTERY COMPLETE! +$bonus ${config.playerElement.displayName.uppercase()} XP"
+                        }
+                    },
+                    onMatchFinished = { summary ->
                         if (config.isPractice) return@DuelArenaScreen
                         val p = testProfile
                         val airWasLocked = !ElementType.AIR.isUnlocked(p.wins, p.totalXp)
+                        val newStreak = if (summary.won) p.winStreak + 1L else 0L
+                        val bestStreak = maxOf(p.bestStreak, newStreak)
+                        val streakBonus = if (summary.won) ElementMastery.streakBonusXp(newStreak) else 0L
+                        val totalGain = summary.xpEarned + streakBonus
+                        val primaryGain = if (summary.swappedDuringMatch && config.secondaryElement != config.playerElement) {
+                            (totalGain * 70L) / 100L
+                        } else totalGain
+                        val secondaryGain = if (summary.swappedDuringMatch && config.secondaryElement != config.playerElement) {
+                            totalGain - primaryGain
+                        } else 0L
+                        val today = DailyTrials.todayKey()
+                        val sameDay = p.dailyDate == today
                         val updated = p.copy(
-                            fireXp = p.fireXp + if (config.playerElement == ElementType.FIRE) xpEarned else 0L,
-                            earthXp = p.earthXp + if (config.playerElement == ElementType.EARTH) xpEarned else 0L,
-                            waterXp = p.waterXp + if (config.playerElement == ElementType.WATER) xpEarned else 0L,
-                            airXp = p.airXp + if (config.playerElement == ElementType.AIR) xpEarned else 0L,
-                            totalXp = p.totalXp + xpEarned,
-                            wins = p.wins + if (won) 1L else 0L,
-                            losses = p.losses + if (!won) 1L else 0L,
+                            fireXp = p.fireXp + (if (config.playerElement == ElementType.FIRE) primaryGain else 0L) + (if (config.secondaryElement == ElementType.FIRE) secondaryGain else 0L),
+                            earthXp = p.earthXp + (if (config.playerElement == ElementType.EARTH) primaryGain else 0L) + (if (config.secondaryElement == ElementType.EARTH) secondaryGain else 0L),
+                            waterXp = p.waterXp + (if (config.playerElement == ElementType.WATER) primaryGain else 0L) + (if (config.secondaryElement == ElementType.WATER) secondaryGain else 0L),
+                            airXp = p.airXp + (if (config.playerElement == ElementType.AIR) primaryGain else 0L) + (if (config.secondaryElement == ElementType.AIR) secondaryGain else 0L),
+                            totalXp = p.totalXp + totalGain,
+                            wins = p.wins + if (summary.won) 1L else 0L,
+                            losses = p.losses + if (!summary.won) 1L else 0L,
+                            winStreak = newStreak,
+                            bestStreak = bestStreak,
+                            dailyDate = today,
+                            dailyWins = (if (sameDay) p.dailyWins else 0L) + if (summary.won) 1L else 0L,
+                            dailyReactions = (if (sameDay) p.dailyReactions else 0L) + summary.reactionsCount.toLong(),
+                            dailyReflects = (if (sameDay) p.dailyReflects else 0L) + summary.reflectsCount.toLong(),
+                            dailyClaimedMask = if (sameDay) p.dailyClaimedMask else 0L,
                         )
                         testProfile = updated
                         if (airWasLocked && ElementType.AIR.isUnlocked(updated.wins, updated.totalXp)) {
                             statusMessage = "NEW ELEMENT UNLOCKED: AIR!"
+                        } else if (streakBonus > 0L) {
+                            statusMessage = "WIN STREAK BONUS: +$streakBonus XP!"
                         }
                     },
                     onRematch = {
@@ -272,6 +355,32 @@ private fun TestGameRoot(
                 screen = GameScreen.LOBBY
             }
         }
+    }
+
+    if (showMastery) {
+        MasteryTrialsDialog(
+            profile = testProfile,
+            initialElement = selectedElement,
+            onClaimDailyTrial = { idx ->
+                val today = DailyTrials.todayKey()
+                val trial = DailyTrials.trials.getOrNull(idx) ?: return@MasteryTrialsDialog
+                if (DailyTrials.canClaim(testProfile, idx, today)) {
+                    val p = testProfile
+                    val reward = trial.rewardXp
+                    testProfile = p.copy(
+                        fireXp = p.fireXp + if (selectedElement == ElementType.FIRE) reward else 0L,
+                        earthXp = p.earthXp + if (selectedElement == ElementType.EARTH) reward else 0L,
+                        waterXp = p.waterXp + if (selectedElement == ElementType.WATER) reward else 0L,
+                        airXp = p.airXp + if (selectedElement == ElementType.AIR) reward else 0L,
+                        totalXp = p.totalXp + reward,
+                        dailyDate = today,
+                        dailyClaimedMask = (if (p.dailyDate == today) p.dailyClaimedMask else 0L) or trial.bitMask,
+                    )
+                    statusMessage = "TRIAL CLAIMED! +$reward ${selectedElement.displayName.uppercase()} XP"
+                }
+            },
+            onDismiss = { showMastery = false },
+        )
     }
 
     if (showPrivateInvite) {
@@ -363,6 +472,8 @@ private fun AetherGameRoot(
     val profileState by vm.profileState.collectAsStateWithLifecycle()
     val leaderboardState by vm.leaderboardState.collectAsStateWithLifecycle()
     val selectedElement by vm.selectedElement.collectAsStateWithLifecycle()
+    val secondaryElement by vm.secondaryElement.collectAsStateWithLifecycle()
+    val arenaTheme by vm.arenaTheme.collectAsStateWithLifecycle()
     val aiDifficulty by vm.aiDifficulty.collectAsStateWithLifecycle()
     val waitingRoom by vm.waitingRoom.collectAsStateWithLifecycle()
     val activeDuel by vm.activeDuel.collectAsStateWithLifecycle()
@@ -371,23 +482,31 @@ private fun AetherGameRoot(
     val statusMessage by vm.statusMessage.collectAsStateWithLifecycle()
 
     var showLeaderboard by remember { mutableStateOf(false) }
+    var showMastery by remember { mutableStateOf(false) }
     var showEditName by remember { mutableStateOf(false) }
     var showWardrobe by remember { mutableStateOf(false) }
     var showPrivateInvite by remember { mutableStateOf(false) }
+
+    val currentProfile = (profileState as? UiState.Success)?.data
 
     when (screen) {
         GameScreen.LOBBY -> {
             LobbyScreen(
                 profileState = profileState,
                 selectedElement = selectedElement,
+                secondaryElement = secondaryElement,
+                arenaTheme = arenaTheme,
                 aiDifficulty = aiDifficulty,
                 busy = busy,
                 statusMessage = statusMessage,
                 onSelectElement = vm::selectElement,
+                onCycleSecondaryElement = vm::cycleSecondaryElement,
+                onCycleArenaTheme = vm::cycleArenaTheme,
                 onSelectDifficulty = vm::selectAiDifficulty,
                 onPlaySolo = vm::startSoloDuel,
                 onStartPractice = vm::startPracticeDojo,
                 onOpenPrivateInvite = { showPrivateInvite = true },
+                onOpenMastery = { showMastery = true },
                 onOpenLeaderboard = { showLeaderboard = true },
                 onOpenEditName = { showEditName = true },
                 onOpenWardrobe = { showWardrobe = true },
@@ -415,11 +534,22 @@ private fun AetherGameRoot(
                     onMatchFinished = vm::onMatchFinished,
                     onRematch = vm::rematch,
                     onExitToLobby = vm::returnToLobby,
+                    onDojoTrialCompleted = vm::onDojoTrialCompleted,
+                    dojoTrialAlreadyClaimed = currentProfile?.dojoTrialDone ?: false,
                 )
             } else {
                 vm.returnToLobby()
             }
         }
+    }
+
+    if (showMastery && currentProfile != null) {
+        MasteryTrialsDialog(
+            profile = currentProfile,
+            initialElement = selectedElement,
+            onClaimDailyTrial = vm::claimDailyTrial,
+            onDismiss = { showMastery = false },
+        )
     }
 
     if (showPrivateInvite && screen == GameScreen.LOBBY) {
@@ -451,7 +581,7 @@ private fun AetherGameRoot(
     }
 
     if (showEditName) {
-        val existingName = (profileState as? UiState.Success)?.data?.displayName ?: defaultDisplayName
+        val existingName = currentProfile?.displayName ?: defaultDisplayName
         EditNameDialog(
             currentName = existingName,
             onDismiss = { showEditName = false },
@@ -462,17 +592,14 @@ private fun AetherGameRoot(
         )
     }
 
-    if (showWardrobe) {
-        val profile = (profileState as? UiState.Success)?.data
-        if (profile != null) {
-            WardrobeDialog(
-                profile = profile,
-                onDismiss = { showWardrobe = false },
-                onSaveLoadout = { robe, glow, title ->
-                    showWardrobe = false
-                    vm.updateLoadout(robe, glow, title)
-                },
-            )
-        }
+    if (showWardrobe && currentProfile != null) {
+        WardrobeDialog(
+            profile = currentProfile,
+            onDismiss = { showWardrobe = false },
+            onSaveLoadout = { robe, glow, title ->
+                showWardrobe = false
+                vm.updateLoadout(robe, glow, title)
+            },
+        )
     }
 }

@@ -58,9 +58,12 @@ class AetherRenderer(
     private var uLitProjLightColor = 0
     private var uLitProjLightIntensity = 0
     private var uLitToonStyle = 0
+    private var uLitSurfaceMode = 0
+    private var uLitArenaTheme = 0
 
     private var uSkyMvp = 0
     private var uSkyTime = 0
+    private var uSkyArenaTheme = 0
     private var uPartVp = 0
     private var uPartScale = 0
     private var uPartTime = 0
@@ -93,8 +96,8 @@ class AetherRenderer(
     private var lastFrameDt = 0.016f
     private var frameCounter = 0
 
-    // Shadow Map FBO (1024x1024)
-    private val shadowSize = 1024
+    // High-Resolution Soft Shadow Map FBO (2048x2048 with 16-tap Vogel-disk PCF)
+    private val shadowSize = 2048
     private var shadowFbo = 0
     private var shadowDepthTex = 0
     private var shadowsReady = false
@@ -114,12 +117,13 @@ class AetherRenderer(
 
     // Material state (set cleanly before draw calls to avoid changing every signature)
     private var curMetallic = 0.08f
-    private var curRoughness = 0.72f
-    private var curToonStyle = -1f // -1 = Demon Slayer cel-shaded temple/fighters, 0..3 = Breathing elements
+    private var curRoughness = 0.62f
+    private var curToonStyle = -1f // -1 = PBR Three-Point + IBL temple/fighters, 0..3 = Sculpted Elements
+    private var curSurfaceMode = 0f // 0 = character/skin/cloth, 1 = ashlar stone blocks, 2 = brushed gold, 3 = wood
     private var renderingShadowPass = false
     private var renderingOutlinePass = false
 
-    // Procedural sculpted meshes
+    // Procedural high-poly sculpted meshes
     private lateinit var cubeMesh: MeshHandle
     private lateinit var cylMesh: MeshHandle
     private lateinit var coneMesh: MeshHandle
@@ -137,6 +141,13 @@ class AetherRenderer(
     private lateinit var rampMesh: MeshHandle
     private lateinit var sphereMesh: MeshHandle
     private lateinit var skyDomeMesh: MeshHandle
+    private lateinit var flameSculptMesh: MeshHandle
+    private lateinit var boulderSculptMesh: MeshHandle
+    private lateinit var iceClusterMesh: MeshHandle
+    private lateinit var windVortexMesh: MeshHandle
+    private lateinit var torsoMesh: MeshHandle
+    private lateinit var capeMesh: MeshHandle
+    private lateinit var pauldronMesh: MeshHandle
 
     // Dynamic particle VBO (interleaved x,y,z,size,r,g,b,a,kind = 9 floats/particle)
     private val particleStrideFloats = 9
@@ -229,10 +240,13 @@ class AetherRenderer(
         uLitProjLightColor = GLES30.glGetUniformLocation(litProgram, "uProjLightColor")
         uLitProjLightIntensity = GLES30.glGetUniformLocation(litProgram, "uProjLightIntensity")
         uLitToonStyle = GLES30.glGetUniformLocation(litProgram, "uToonStyle")
+        uLitSurfaceMode = GLES30.glGetUniformLocation(litProgram, "uSurfaceMode")
+        uLitArenaTheme = GLES30.glGetUniformLocation(litProgram, "uArenaTheme")
 
         skyProgram = GlShaders.compileProgram(GlShaders.SKY_VERT, GlShaders.SKY_FRAG)
         uSkyMvp = GLES30.glGetUniformLocation(skyProgram, "uMVP")
         uSkyTime = GLES30.glGetUniformLocation(skyProgram, "uTime")
+        uSkyArenaTheme = GLES30.glGetUniformLocation(skyProgram, "uArenaTheme")
 
         particleProgram = GlShaders.compileProgram(GlShaders.PARTICLE_VERT, GlShaders.PARTICLE_FRAG)
         uPartVp = GLES30.glGetUniformLocation(particleProgram, "uVP")
@@ -284,22 +298,29 @@ class AetherRenderer(
         initFullscreenQuad()
 
         cubeMesh = MeshBuffers.buildCube()
-        cylMesh = MeshBuffers.buildCylinder(36)
-        coneMesh = MeshBuffers.buildCone(12)
-        crystalMesh = MeshBuffers.buildCrystalSpire(6)
-        waveArcMesh = MeshBuffers.buildWaveArc(10)
-        flameCurtainMesh = MeshBuffers.buildFlameCurtain(20, 7)
-        rockSlabMesh = MeshBuffers.buildRockSlab(7)
-        iceShardMesh = MeshBuffers.buildIceGlacierShard(5)
-        windRibbonMesh = MeshBuffers.buildWindRibbonWall(18, 4)
-        limbMesh = MeshBuffers.buildTaperedLimb(0.58f, 0.42f, 12)
-        capsuleMesh = MeshBuffers.buildCapsuleBone(0.56f, 0.44f, 8, 12)
-        forearmMesh = MeshBuffers.buildCapsuleBone(0.66f, 0.40f, 10, 14)
-        palmMesh = MeshBuffers.buildSculptedPalm(8, 18)
-        ringMesh = MeshBuffers.buildRing(0.84f, 1.0f, 0.10f, 40)
+        cylMesh = MeshBuffers.buildCylinder(48)
+        coneMesh = MeshBuffers.buildCone(24)
+        crystalMesh = MeshBuffers.buildCrystalSpire(8)
+        waveArcMesh = MeshBuffers.buildWaveArc(22)
+        flameCurtainMesh = MeshBuffers.buildFlameCurtain(32, 12)
+        rockSlabMesh = MeshBuffers.buildRockSlab(11)
+        iceShardMesh = MeshBuffers.buildIceGlacierShard(7)
+        windRibbonMesh = MeshBuffers.buildWindRibbonWall(28, 8)
+        limbMesh = MeshBuffers.buildTaperedLimb(0.58f, 0.42f, 20)
+        capsuleMesh = MeshBuffers.buildCapsuleBone(0.56f, 0.44f, 16, 24)
+        forearmMesh = MeshBuffers.buildCapsuleBone(0.66f, 0.40f, 18, 26)
+        palmMesh = MeshBuffers.buildSculptedPalm(14, 28)
+        ringMesh = MeshBuffers.buildRing(0.84f, 1.0f, 0.10f, 56)
         rampMesh = MeshBuffers.buildRamp()
-        sphereMesh = MeshBuffers.buildSphere(10, 14)
-        skyDomeMesh = MeshBuffers.buildSkyDome(10, 18)
+        sphereMesh = MeshBuffers.buildSphere(20, 28)
+        skyDomeMesh = MeshBuffers.buildSkyDome(18, 32)
+        flameSculptMesh = MeshBuffers.buildFlameSculpt(18, 24)
+        boulderSculptMesh = MeshBuffers.buildBoulderSculpt(14, 20)
+        iceClusterMesh = MeshBuffers.buildIceCrystalSculpt()
+        windVortexMesh = MeshBuffers.buildWindVortexSculpt(3, 26)
+        torsoMesh = MeshBuffers.buildSculptedTorso(14, 24)
+        capeMesh = MeshBuffers.buildSculptedCape(16, 10)
+        pauldronMesh = MeshBuffers.buildSculptedPauldron(10, 20)
 
         val bb = ByteBuffer.allocateDirect(particleData.size * 4).order(ByteOrder.nativeOrder())
         particleBuffer = bb.asFloatBuffer()
@@ -367,8 +388,7 @@ class AetherRenderer(
         Matrix.perspectiveM(projMatrix, 0, 60f + sim.fovKick, viewAspect, 0.22f, 135f)
         updateCamera()
 
-        // PASS 1: 1024x1024 Directional Shadow Map Pass (refreshed every other frame to cut
-        // the full arena shadow draw cost in half; a 16ms shadow lag is not visible in motion)
+        // PASS 1: 2048x2048 Soft Directional Shadow Map Pass (refreshed every other frame for 60 FPS)
         frameCounter++
         if (shadowsReady && (frameCounter and 1) == 0) {
             renderingShadowPass = true
@@ -379,6 +399,7 @@ class AetherRenderer(
             GLES30.glCullFace(GLES30.GL_FRONT)
             GLES30.glUseProgram(shadowProgram)
             drawArena()
+            drawDestructibleProps()
             drawOpponentAvatar()
             if (sim.thirdPerson) drawThirdPersonPlayerAvatar()
             drawBarriers()
@@ -392,10 +413,12 @@ class AetherRenderer(
         } else {
             GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
         }
+        val theme = sim.arenaTheme
         GLES30.glViewport(0, 0, viewWidth, viewHeightInt)
+        GLES30.glClearColor(theme.clearR, theme.clearG, theme.clearB, 1f)
         GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT or GLES30.GL_DEPTH_BUFFER_BIT)
 
-        // Animated twilight sunset sky dome with clouds, cloud sea & stars
+        // Animated arena-themed sky dome (Twilight Dusk / Arctic Aurora / Volcanic Caldera)
         GLES30.glDisable(GLES30.GL_DEPTH_TEST)
         GLES30.glUseProgram(skyProgram)
         Matrix.setIdentityM(modelMatrix, 0)
@@ -403,20 +426,22 @@ class AetherRenderer(
         Matrix.multiplyMM(mvpMatrix, 0, vpMatrix, 0, modelMatrix, 0)
         GLES30.glUniformMatrix4fv(uSkyMvp, 1, false, mvpMatrix, 0)
         GLES30.glUniform1f(uSkyTime, sim.simTime)
+        GLES30.glUniform1f(uSkyArenaTheme, theme.shaderId)
         skyDomeMesh.bindAndDraw()
         GLES30.glEnable(GLES30.GL_DEPTH_TEST)
 
-        // Lit PBR 3D Temple Arena, Characters, Elemental Walls & Projectiles
+        // Lit PBR 3D Arena, Characters, Elemental Walls & Projectiles
         GLES30.glUseProgram(litProgram)
         GLES30.glUniformMatrix4fv(uLitLightSpace, 1, false, lightSpaceMatrix, 0)
         GLES30.glUniform3f(uLitLightDir, -0.55f, 0.65f, -0.52f)
         GLES30.glUniform3f(uLitCameraPos, camPos[0], camPos[1], camPos[2])
         GLES30.glUniform1f(uLitFogDensity, 0.015f)
-        GLES30.glUniform3f(uLitFogColor, 0.18f, 0.12f, 0.20f)
+        GLES30.glUniform3f(uLitFogColor, theme.fogR, theme.fogG, theme.fogB)
         GLES30.glUniform3f(uLitGlowPos, sim.dynamicLightPos[0], sim.dynamicLightPos[1], sim.dynamicLightPos[2])
         GLES30.glUniform3f(uLitGlowColor, sim.dynamicLightColor[0], sim.dynamicLightColor[1], sim.dynamicLightColor[2])
         GLES30.glUniform1f(uLitGlowIntensity, sim.dynamicLightIntensity)
         GLES30.glUniform1f(uLitTime, sim.simTime)
+        GLES30.glUniform1f(uLitArenaTheme, theme.shaderId)
         GLES30.glActiveTexture(GLES30.GL_TEXTURE1)
         GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, shadowDepthTex)
         GLES30.glUniform1i(uLitShadowMap, 1)
@@ -438,13 +463,13 @@ class AetherRenderer(
         curToonStyle = -1f
         projectDamagePops()
 
-        // Classic Hinokami Chronicles Inverted-Hull Sumi-e Ink Outlines on Fighters & Dummies!
+        // Subtle refined silhouette outline accent complementing Three-Point + IBL shading
         renderingOutlinePass = true
         GLES30.glCullFace(GLES30.GL_FRONT)
         GLES30.glUseProgram(outlineProgram)
         GLES30.glUniformMatrix4fv(uOutlineVp, 1, false, vpMatrix, 0)
-        GLES30.glUniform1f(uOutlineWidth, 0.028f)
-        GLES30.glUniform3f(uOutlineColor, 0.03f, 0.02f, 0.05f)
+        GLES30.glUniform1f(uOutlineWidth, 0.014f)
+        GLES30.glUniform3f(uOutlineColor, 0.03f, 0.025f, 0.055f)
         drawOpponentAvatar()
         if (sim.thirdPerson) {
             drawThirdPersonPlayerAvatar()
@@ -453,7 +478,7 @@ class AetherRenderer(
         GLES30.glCullFace(GLES30.GL_BACK)
         renderingOutlinePass = false
 
-        // Switch back to litProgram for First-Person POV articulated martial-arts hands!
+        // Switch back to litProgram for First-Person POV high-poly articulated martial-arts hands!
         GLES30.glUseProgram(litProgram)
         if (!sim.thirdPerson) {
             drawFirstPersonHands()
@@ -465,7 +490,7 @@ class AetherRenderer(
         // Additive pooled anime elemental particle VFX layer
         drawParticles()
 
-        // PASS 3 & 4: Half-Res Separable Gaussian Bloom + ACES Filmic Tone Mapping Composite!
+        // PASS 3 & 4: Two-Pass Half-Res Separable Gaussian Bloom + Cinematic Color Grading Composite!
         if (postReady) {
             GLES30.glDisable(GLES30.GL_DEPTH_TEST)
             GLES30.glDisable(GLES30.GL_BLEND)
@@ -480,20 +505,28 @@ class AetherRenderer(
             GLES30.glUniform1i(uBloomScene, 0)
             GLES30.glDrawArrays(GLES30.GL_TRIANGLE_STRIP, 0, 4)
 
-            // 3b. Single-pass separable Gaussian blur (9-tap kernel at half-res already gives a wide soft glow)
+            // 3b. Dual-stride separable Gaussian blur for silky cinematic bloom halation
             GLES30.glUseProgram(blurProgram)
             GLES30.glUniform1i(uBlurTex, 0)
             val texW = 1f / bloomW.coerceAtLeast(1)
             val texH = 1f / bloomH.coerceAtLeast(1)
-            // Horizontal
+            // Tight inner halo pass
             GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, bloomFbo[1])
             GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, bloomTex[0])
             GLES30.glUniform2f(uBlurDir, texW, 0f)
             GLES30.glDrawArrays(GLES30.GL_TRIANGLE_STRIP, 0, 4)
-            // Vertical
             GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, bloomFbo[0])
             GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, bloomTex[1])
             GLES30.glUniform2f(uBlurDir, 0f, texH)
+            GLES30.glDrawArrays(GLES30.GL_TRIANGLE_STRIP, 0, 4)
+            // Wide cinematic halation pass
+            GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, bloomFbo[1])
+            GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, bloomTex[0])
+            GLES30.glUniform2f(uBlurDir, texW * 1.85f, 0f)
+            GLES30.glDrawArrays(GLES30.GL_TRIANGLE_STRIP, 0, 4)
+            GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, bloomFbo[0])
+            GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, bloomTex[1])
+            GLES30.glUniform2f(uBlurDir, 0f, texH * 1.85f)
             GLES30.glDrawArrays(GLES30.GL_TRIANGLE_STRIP, 0, 4)
 
             // 4. Composite HDR Scene + Bloom + ACES Filmic + Chromatic Punch to Screen
@@ -577,6 +610,15 @@ class AetherRenderer(
     }
 
     private fun drawArena() {
+        when (sim.arenaTheme) {
+            ArenaTheme.SKY_TEMPLE -> drawSkyTempleArena()
+            ArenaTheme.FROST_PEAK -> drawFrostPeakArena()
+            ArenaTheme.MAGMA_FORGE -> drawMagmaForgeArena()
+        }
+    }
+
+    private fun drawSkyTempleArena() {
+        curSurfaceMode = 1f
         drawMesh(cylMesh, 0f, -0.55f, 0f, 0f, 17.6f, 1.1f, 17.6f, 0.14f, 0.18f, 0.26f, 1f, 0.01f, 0.02f, 0.04f)
         drawMesh(cylMesh, 0f, -2.5f, 0f, 0f, 13.5f, 3.0f, 13.5f, 0.09f, 0.11f, 0.17f, 1f, 0f, 0f, 0f)
         drawMesh(ringMesh, 0f, 0.08f, 0f, 0f, 17.5f, 2.2f, 17.5f, 0.28f, 0.33f, 0.44f, 1f, 0.02f, 0.02f, 0.04f)
@@ -654,7 +696,9 @@ class AetherRenderer(
             val lx = p.x + bxDir * (p.radius + 0.52f)
             val lz = p.z + bzDir * (p.radius + 0.52f)
             drawMesh(cubeMesh, lx, p.height * 0.66f, lz, conduitYaw, 0.22f, 0.14f, 1.05f, 0.20f, 0.23f, 0.30f, 1f, 0f, 0f, 0f)
-            drawMeshEuler(cubeMesh, lx + bxDir * 0.38f, p.height * 0.44f, lz + bzDir * 0.38f, swayBanner * 0.5f, conduitYaw, swayBanner, 0.58f, 2.35f, 0.06f, el.glR * 0.85f, el.glG * 0.85f, el.glB * 0.85f, 0.96f, el.glR * 0.28f, el.glG * 0.28f, el.glB * 0.28f)
+            curSurfaceMode = 0f
+            drawMeshEuler(capeMesh, lx + bxDir * 0.38f, p.height * 0.62f, lz + bzDir * 0.38f, swayBanner * 0.5f, conduitYaw, swayBanner, 0.62f, 2.35f, 0.55f, el.glR * 0.85f, el.glG * 0.85f, el.glB * 0.85f, 0.96f, el.glR * 0.28f, el.glG * 0.28f, el.glB * 0.28f)
+            curSurfaceMode = 1f
             drawMesh(sphereMesh, lx + bxDir * 0.38f, p.height * 0.61f, lz + bzDir * 0.38f, 0f, 0.22f, 0.30f, 0.22f, el.glGlowR, el.glGlowG, el.glGlowB, 0.96f, el.glR * 0.9f, el.glG * 0.9f, el.glB * 0.9f)
         }
 
@@ -722,7 +766,7 @@ class AetherRenderer(
             val ix = -sin(rad).toFloat() * islandDists[idx]
             val iz = -cos(rad).toFloat() * islandDists[idx]
             val iy = islandHeights[idx] + sin(sim.simTime * 0.9f + idx * 1.7f) * 0.65f
-            drawMeshEuler(crystalMesh, ix, iy - 1.2f, iz, 180f, idx * 45f, 0f, 3.6f, 4.8f, 3.2f, 0.16f, 0.18f, 0.28f, 1f, 0.02f, 0.02f, 0.04f)
+            drawMeshEuler(boulderSculptMesh, ix, iy - 0.8f, iz, 180f, idx * 45f, 0f, 3.8f, 4.4f, 3.4f, 0.16f, 0.18f, 0.28f, 1f, 0.02f, 0.02f, 0.04f)
             drawMesh(cylMesh, ix, iy + 0.9f, iz, 0f, 3.4f, 0.8f, 3.4f, 0.24f, 0.26f, 0.36f, 1f, 0.03f, 0.03f, 0.06f)
             drawMesh(coneMesh, ix, iy + 2.4f, iz, 0f, 0.55f, 1.8f, 0.55f, 0.96f, 0.74f, 0.28f, 0.9f, 0.78f, 0.52f, 0.12f)
         }
@@ -732,14 +776,18 @@ class AetherRenderer(
             val nx = side * 6.8f
             val nz = -16.8f
             val sway = sin(sim.simTime * 3.4f + side * 1.1f) * 9.5f
+            curSurfaceMode = 3f
             drawMesh(cylMesh, nx, 3.2f, nz, 0f, 0.10f, 6.4f, 0.10f, 0.18f, 0.15f, 0.14f, 1f, 0f, 0f, 0f)
             drawMesh(cubeMesh, nx + side * 0.42f, 6.18f, nz, 0f, 0.95f, 0.08f, 0.08f, 0.88f, 0.68f, 0.22f, 1f, 0.25f, 0.16f, 0.03f)
-            drawMeshEuler(cubeMesh, nx + side * 0.48f, 4.45f, nz, sway * 0.45f, 0f, sway, 0.88f, 3.35f, 0.045f, 0.72f, 0.13f, 0.14f, 0.96f, 0.34f, 0.06f, 0.04f)
+            curSurfaceMode = 0f
+            drawMeshEuler(capeMesh, nx + side * 0.48f, 6.08f, nz, sway * 0.45f, 0f, sway, 0.92f, 3.35f, 0.55f, 0.72f, 0.13f, 0.14f, 0.96f, 0.34f, 0.06f, 0.04f)
             drawMeshEuler(ringMesh, nx + side * 0.48f, 4.65f, nz - 0.035f, 90f, 0f, sway, 0.28f, 0.18f, 0.28f, 0.98f, 0.80f, 0.28f, 1f, 0.52f, 0.34f, 0.06f)
         }
 
         // Carved stepped stone dais molding & glowing spirit wisps orbiting below the Sanctuary Halo!
+        curSurfaceMode = 1f
         drawMesh(ringMesh, 0f, ArenaGeometry.PLATFORM_HEIGHT * 0.42f, 0f, 0f, ArenaGeometry.PLATFORM_RADIUS * 1.03f, 0.38f, ArenaGeometry.PLATFORM_RADIUS * 1.03f, 0.82f, 0.64f, 0.22f, 1f, 0.22f, 0.14f, 0.03f)
+        curSurfaceMode = 0f
         for (wi in 0 until 8) {
             val wang = sim.simTime * 0.48f + wi * 0.785f
             val wr = 9.2f + sin(sim.simTime * 1.2f + wi) * 1.4f
@@ -749,6 +797,162 @@ class AetherRenderer(
             val wEl = ElementType.entries[wi % ElementType.entries.size]
             drawMesh(sphereMesh, wx, wy, wz, 0f, 0.18f, 0.26f, 0.18f, wEl.glGlowR, wEl.glGlowG, wEl.glGlowB, 0.88f, wEl.glR * 0.85f, wEl.glG * 0.85f, wEl.glB * 0.85f)
         }
+    }
+
+    /** ARENA 2: Frost Peak Sanctuary — Glacier citadel with twin high-ground ice ridges & crystal monoliths. */
+    private fun drawFrostPeakArena() {
+        curSurfaceMode = 1f
+        // Frosted arctic slate base disc & glacial ice underside
+        drawMesh(cylMesh, 0f, -0.55f, 0f, 0f, 17.6f, 1.1f, 17.6f, 0.20f, 0.30f, 0.44f, 1f, 0.02f, 0.08f, 0.14f)
+        drawMesh(cylMesh, 0f, -2.6f, 0f, 0f, 13.8f, 3.2f, 13.8f, 0.10f, 0.22f, 0.36f, 1f, 0.01f, 0.05f, 0.10f)
+        drawMesh(ringMesh, 0f, 0.08f, 0f, 0f, 17.5f, 2.2f, 17.5f, 0.36f, 0.54f, 0.70f, 1f, 0.05f, 0.14f, 0.22f)
+        // Shimmering frozen central mirror emblem rings
+        drawMesh(ringMesh, 0f, 0.04f, 0f, sim.simTime * 6f, 15.8f, 0.52f, 15.8f, 0.48f, 0.90f, 1.0f, 1f, 0.18f, 0.62f, 0.88f)
+        drawMesh(ringMesh, 0f, 0.04f, 0f, -sim.simTime * 10f, 5.2f, 0.52f, 5.2f, 0.58f, 0.96f, 1.0f, 1f, 0.26f, 0.75f, 0.96f)
+        drawMesh(ringMesh, 0f, 0.04f, 0f, 0f, 2.4f, 0.45f, 2.4f, 0.82f, 0.98f, 1.0f, 1f, 0.38f, 0.85f, 1.0f)
+
+        // Twin Elevated Glacier Side-Ridges (East & West) + North/South Sloped Ice Bridges
+        val ridgeCenterX = (ArenaGeometry.FROST_RIDGE_MIN_X + ArenaGeometry.FROST_RIDGE_MAX_X) * 0.5f
+        val ridgeW = ArenaGeometry.FROST_RIDGE_MAX_X - ArenaGeometry.FROST_RIDGE_MIN_X
+        val ridgeLen = ArenaGeometry.FROST_RIDGE_HALF_Z * 2f
+        val ridgeH = ArenaGeometry.FROST_RIDGE_HEIGHT
+        val rampLen = ArenaGeometry.FROST_RAMP_END_Z - ArenaGeometry.FROST_RIDGE_HALF_Z
+        val rampCenterZ = (ArenaGeometry.FROST_RAMP_END_Z + ArenaGeometry.FROST_RIDGE_HALF_Z) * 0.5f
+
+        for (side in handSides) {
+            val rx = side * ridgeCenterX
+            drawMesh(cubeMesh, rx, ridgeH * 0.5f, 0f, 0f, ridgeW, ridgeH, ridgeLen, 0.26f, 0.44f, 0.62f, 1f, 0.06f, 0.20f, 0.32f)
+            // Frosted ice edge trim glowing cyan
+            drawMesh(cubeMesh, rx - side * (ridgeW * 0.48f), ridgeH + 0.04f, 0f, 0f, 0.28f, 0.12f, ridgeLen, 0.68f, 0.96f, 1.0f, 1f, 0.32f, 0.82f, 0.98f)
+            // Sloped North & South ice ramps
+            drawMesh(rampMesh, rx, 0f, -rampCenterZ, 180f, ridgeW * 0.96f, ridgeH, rampLen, 0.30f, 0.50f, 0.68f, 1f, 0.08f, 0.22f, 0.36f)
+            drawMesh(rampMesh, rx, 0f, rampCenterZ, 0f, ridgeW * 0.96f, ridgeH, rampLen, 0.30f, 0.50f, 0.68f, 1f, 0.08f, 0.22f, 0.36f)
+        }
+
+        // 4 Staggered Crystalline Ice Monolith Pillars
+        val pillars = ArenaGeometry.pillarsFor(ArenaTheme.FROST_PEAK)
+        for (i in pillars.indices) {
+            val p = pillars[i]
+            val pulse = 0.62f + 0.38f * sin(sim.simTime * 2.5f + i * 1.4f)
+            drawMesh(cylMesh, p.x, 0.55f, p.z, 0f, p.radius * 1.24f, 1.1f, p.radius * 1.24f, 0.22f, 0.36f, 0.52f, 1f, 0.04f, 0.12f, 0.20f)
+            curToonStyle = ElementType.WATER.shaderKind
+            drawMesh(iceClusterMesh, p.x, p.height * 0.46f, p.z, i * 45f, p.radius * 1.38f, p.height * 0.92f, p.radius * 1.38f, 0.46f, 0.88f, 1.0f, 0.95f, 0.18f * pulse, 0.66f * pulse, 0.95f * pulse)
+            curToonStyle = -1f
+            drawMesh(ringMesh, p.x, p.height * 0.42f, p.z, sim.simTime * 35f + i * 30f, p.radius * 1.25f, 0.7f, p.radius * 1.25f, 0.74f, 0.96f, 1.0f, 1f, 0.38f, 0.86f, 1.0f)
+            val bobY = p.height + 0.95f + sin(sim.simTime * 2.2f + i) * 0.25f
+            drawMesh(crystalMesh, p.x, bobY, p.z, sim.simTime * 60f + i * 40f, 0.75f, 1.75f, 0.75f, 0.68f, 0.96f, 1.0f, 1f, 0.36f, 0.88f, 1.0f)
+        }
+
+        // Glacial Arctic Archways on the 4 compass rims
+        val gateAngles = floatArrayOf(0f, 90f, 180f, 270f)
+        for (gi in gateAngles.indices) {
+            val deg = gateAngles[gi]
+            val rad = Math.toRadians(deg.toDouble())
+            val isMain = gi == 0
+            val gx = -sin(rad).toFloat() * 17.5f
+            val gz = -cos(rad).toFloat() * 17.5f
+            val tanX = cos(rad).toFloat()
+            val tanZ = -sin(rad).toFloat()
+            val colH = if (isMain) 10.2f else 7.0f
+            val span = if (isMain) 4.4f else 3.2f
+            for (side in handSides) {
+                val px = gx + tanX * (side * span)
+                val pz = gz + tanZ * (side * span)
+                drawMesh(cubeMesh, px, 0.8f, pz, deg, 1.4f, 1.6f, 1.4f, 0.20f, 0.32f, 0.46f, 1f, 0.04f, 0.14f, 0.24f)
+                drawMeshEuler(crystalMesh, px, colH * 0.52f, pz, 0f, deg, side * -8f, 1.1f, colH, 1.1f, 0.44f, 0.80f, 0.98f, 0.95f, 0.18f, 0.58f, 0.88f)
+            }
+            drawMesh(cubeMesh, gx, colH * 0.86f, gz, deg, span * 2.5f, 0.58f, 0.95f, 0.26f, 0.44f, 0.62f, 1f, 0.10f, 0.32f, 0.52f)
+            if (isMain) {
+                drawMesh(crystalMesh, gx, colH + 0.9f, gz, sim.simTime * 30f, 1.1f, 2.4f, 1.1f, 0.66f, 0.98f, 1.0f, 1f, 0.38f, 0.90f, 1.0f)
+            }
+        }
+
+        // Floating Aurora Halo Rings & Drifting Glacier Shards
+        drawMeshEuler(ringMesh, 0f, 14.5f + sin(sim.simTime * 0.6f) * 0.35f, 0f, 0f, sim.simTime * 10f, 0f, 11.0f, 0.9f, 11.0f, 0.42f, 0.95f, 0.86f, 0.68f, 0.22f, 0.85f, 0.78f)
+        drawMeshEuler(ringMesh, 0f, 14.5f + sin(sim.simTime * 0.6f) * 0.35f, 0f, 14f, -sim.simTime * 15f, -10f, 7.6f, 0.65f, 7.6f, 0.54f, 0.72f, 1.0f, 0.55f, 0.28f, 0.56f, 0.96f)
+
+        val shardAngles = floatArrayOf(18f, 108f, 198f, 288f)
+        val shardDists = floatArrayOf(33f, 38f, 35f, 40f)
+        for (idx in shardAngles.indices) {
+            val rad = Math.toRadians((shardAngles[idx] + sim.simTime * 0.35f).toDouble())
+            val ix = -sin(rad).toFloat() * shardDists[idx]
+            val iz = -cos(rad).toFloat() * shardDists[idx]
+            val iy = 4.2f + (idx % 2) * 3.4f + sin(sim.simTime * 0.8f + idx * 1.6f) * 0.7f
+            drawMeshEuler(iceClusterMesh, ix, iy, iz, 180f, idx * 42f, 0f, 3.6f, 5.2f, 3.2f, 0.34f, 0.68f, 0.92f, 0.94f, 0.14f, 0.44f, 0.72f)
+        }
+        curSurfaceMode = 0f
+    }
+
+    /** ARENA 3: Volcanic Magma Forge — Obsidian caldera with central molten forge anvil & 6 volcanic spires. */
+    private fun drawMagmaForgeArena() {
+        curSurfaceMode = 1f
+        val lavaPulse = 0.78f + 0.22f * sin(sim.simTime * 3.2f)
+        // Dark volcanic obsidian floor slab & glowing magma core beneath
+        drawMesh(cylMesh, 0f, -0.55f, 0f, 0f, 17.6f, 1.1f, 17.6f, 0.10f, 0.08f, 0.09f, 1f, 0.06f, 0.015f, 0.005f)
+        drawMesh(cylMesh, 0f, -2.5f, 0f, 0f, 14.2f, 3.0f, 14.2f, 0.18f, 0.05f, 0.02f, 1f, 0.35f * lavaPulse, 0.09f * lavaPulse, 0.01f)
+        drawMesh(ringMesh, 0f, 0.08f, 0f, 0f, 17.5f, 2.2f, 17.5f, 0.20f, 0.14f, 0.14f, 1f, 0.12f, 0.03f, 0.01f)
+        // Glowing molten lava trench channels across the floor
+        drawMesh(ringMesh, 0f, 0.04f, 0f, 0f, 16.0f, 0.62f, 16.0f, 1.0f, 0.40f, 0.06f, 1f, 1.05f * lavaPulse, 0.34f * lavaPulse, 0.04f)
+        drawMesh(ringMesh, 0f, 0.04f, 0f, 0f, 9.4f, 0.58f, 9.4f, 1.0f, 0.48f, 0.08f, 1f, 0.92f * lavaPulse, 0.32f * lavaPulse, 0.04f)
+
+        // Wide Central Stepped Volcanic Forge Anvil (beveled walkable skirt + anvil deck)
+        drawMesh(cylMesh, 0f, ArenaGeometry.FORGE_ANVIL_HEIGHT * 0.35f, 0f, 0f, ArenaGeometry.FORGE_SKIRT_END_R * 0.92f, ArenaGeometry.FORGE_ANVIL_HEIGHT * 0.7f, ArenaGeometry.FORGE_SKIRT_END_R * 0.92f, 0.13f, 0.10f, 0.11f, 1f, 0.08f, 0.02f, 0.01f)
+        drawMesh(cylMesh, 0f, ArenaGeometry.FORGE_ANVIL_HEIGHT * 0.5f, 0f, 0f, ArenaGeometry.FORGE_ANVIL_RADIUS, ArenaGeometry.FORGE_ANVIL_HEIGHT, ArenaGeometry.FORGE_ANVIL_RADIUS, 0.16f, 0.13f, 0.14f, 1f, 0.10f, 0.03f, 0.01f)
+        drawMesh(ringMesh, 0f, ArenaGeometry.FORGE_ANVIL_HEIGHT + 0.04f, 0f, sim.simTime * 12f, ArenaGeometry.FORGE_ANVIL_RADIUS * 0.94f, 0.68f, ArenaGeometry.FORGE_ANVIL_RADIUS * 0.94f, 1.0f, 0.52f, 0.10f, 1f, 1.15f * lavaPulse, 0.42f * lavaPulse, 0.05f)
+        drawMesh(ringMesh, 0f, ArenaGeometry.FORGE_ANVIL_HEIGHT + 0.04f, 0f, -sim.simTime * 18f, 2.3f, 0.55f, 2.3f, 1.0f, 0.72f, 0.22f, 1f, 1.05f * lavaPulse, 0.48f * lavaPulse, 0.06f)
+
+        // 6 Perimeter Volcanic Basalt Spires with molten veins & burning ember crowns
+        val pillars = ArenaGeometry.pillarsFor(ArenaTheme.MAGMA_FORGE)
+        for (i in pillars.indices) {
+            val p = pillars[i]
+            val pulse = 0.65f + 0.35f * sin(sim.simTime * 3.4f + i * 1.1f)
+            drawMesh(cylMesh, p.x, 0.55f, p.z, 0f, p.radius * 1.28f, 1.1f, p.radius * 1.28f, 0.14f, 0.10f, 0.10f, 1f, 0.14f * pulse, 0.04f, 0.01f)
+            drawMesh(rockSlabMesh, p.x, p.height * 0.48f, p.z, i * 60f, p.radius * 1.55f, p.height * 0.94f, p.radius * 1.55f, 0.14f, 0.11f, 0.12f, 1f, 0.32f * pulse, 0.08f * pulse, 0.01f)
+            drawMesh(ringMesh, p.x, p.height * 0.36f, p.z, 0f, p.radius * 1.18f, 1.1f, p.radius * 1.18f, 1.0f, 0.42f, 0.08f, 1f, 0.96f * pulse, 0.32f * pulse, 0.03f)
+            drawMesh(ringMesh, p.x, p.height * 0.70f, p.z, 0f, p.radius * 1.12f, 1.0f, p.radius * 1.12f, 1.0f, 0.58f, 0.12f, 1f, 1.02f * pulse, 0.40f * pulse, 0.04f)
+            curToonStyle = ElementType.FIRE.shaderKind
+            drawMesh(flameSculptMesh, p.x, p.height + 0.75f, p.z, sim.simTime * 85f + i * 50f, 0.72f, 1.65f, 0.72f, 1.0f, 0.45f, 0.06f, 0.92f, 1.25f * pulse, 0.46f * pulse, 0.05f)
+            curToonStyle = -1f
+        }
+
+        // Forged Dark-Iron & Basalt Caldera Archways
+        val gateAngles = floatArrayOf(0f, 90f, 180f, 270f)
+        for (gi in gateAngles.indices) {
+            val deg = gateAngles[gi]
+            val rad = Math.toRadians(deg.toDouble())
+            val isMain = gi == 0
+            val gx = -sin(rad).toFloat() * 17.5f
+            val gz = -cos(rad).toFloat() * 17.5f
+            val tanX = cos(rad).toFloat()
+            val tanZ = -sin(rad).toFloat()
+            val colH = if (isMain) 10.0f else 6.8f
+            val span = if (isMain) 4.6f else 3.2f
+            for (side in handSides) {
+                val px = gx + tanX * (side * span)
+                val pz = gz + tanZ * (side * span)
+                drawMesh(cubeMesh, px, colH * 0.5f, pz, deg, 1.25f, colH, 1.25f, 0.13f, 0.10f, 0.11f, 1f, 0.10f, 0.03f, 0.01f)
+                drawMesh(ringMesh, px, colH * 0.74f, pz, deg, 0.92f, 0.65f, 0.92f, 1.0f, 0.44f, 0.08f, 1f, 0.92f * lavaPulse, 0.30f * lavaPulse, 0.04f)
+            }
+            drawMesh(cubeMesh, gx, colH + 0.1f, gz, deg, span * 2.65f, 0.85f, 1.25f, 0.12f, 0.09f, 0.10f, 1f, 0.18f, 0.05f, 0.01f)
+            if (isMain) {
+                drawMesh(ringMesh, gx, colH * 0.84f, gz, deg, 1.15f, 0.65f, 1.15f, 1.0f, 0.56f, 0.12f, 1f, 1.15f * lavaPulse, 0.45f * lavaPulse, 0.06f)
+            }
+        }
+
+        // Overhead Molten Forge Solar Rings & Floating Basalt Boulders
+        drawMeshEuler(ringMesh, 0f, 14.4f + sin(sim.simTime * 0.8f) * 0.3f, 0f, 0f, sim.simTime * 14f, 0f, 10.8f, 0.95f, 10.8f, 1.0f, 0.46f, 0.10f, 0.74f, 1.05f * lavaPulse, 0.36f * lavaPulse, 0.04f)
+        drawMeshEuler(ringMesh, 0f, 14.4f + sin(sim.simTime * 0.8f) * 0.3f, 0f, 16f, -sim.simTime * 18f, 10f, 7.2f, 0.68f, 7.2f, 1.0f, 0.74f, 0.22f, 0.56f, 0.92f, 0.48f, 0.08f)
+
+        val rockAngles = floatArrayOf(28f, 118f, 208f, 298f)
+        val rockDists = floatArrayOf(34f, 39f, 35f, 41f)
+        for (idx in rockAngles.indices) {
+            val rad = Math.toRadians((rockAngles[idx] + sim.simTime * 0.45f).toDouble())
+            val ix = -sin(rad).toFloat() * rockDists[idx]
+            val iz = -cos(rad).toFloat() * rockDists[idx]
+            val iy = 3.8f + (idx % 2) * 3.8f + sin(sim.simTime * 1.0f + idx * 1.5f) * 0.6f
+            drawMeshEuler(boulderSculptMesh, ix, iy, iz, 180f, idx * 55f, 0f, 4.0f, 4.8f, 3.6f, 0.14f, 0.09f, 0.09f, 1f, 0.36f * lavaPulse, 0.09f * lavaPulse, 0.01f)
+        }
+        curSurfaceMode = 0f
     }
 
     private fun drawOpponentAvatar() {
@@ -817,7 +1021,9 @@ class AetherRenderer(
         drawMesh(cylMesh, x, y + 0.04f, z, 0f, 0.92f * scale, 0.03f, 0.92f * scale, 0.01f, 0.01f, 0.03f, 0.55f, 0f, 0f, 0f)
         drawMesh(ringMesh, x, y + 0.06f, z, sim.simTime * 22f, 0.95f * scale, 0.4f, 0.95f * scale, element.glR, element.glG, element.glB, 0.85f, element.glR * 0.35f, element.glG * 0.35f, element.glB * 0.35f)
         // Carved stone base anchor
+        curSurfaceMode = 1f
         drawMesh(cylMesh, x, y + 0.18f, z, 0f, 0.58f * scale, 0.36f * scale, 0.58f * scale, 0.22f, 0.24f, 0.32f, 1f, 0.02f, 0.02f, 0.04f)
+        curSurfaceMode = 3f
 
         // Tilting hierarchical dummy root anchored at base pivot!
         Matrix.setIdentityM(handRootMatrix, 0)
@@ -837,20 +1043,27 @@ class AetherRenderer(
         drawFromMatrix(handRootMatrix, sphereMesh, 0f, 0.96f * scale, 0.36f * scale, 0f, 0f, 0f, 0.14f * scale, 0.14f * scale, 0.06f * scale, element.glGlowR, element.glGlowG, element.glGlowB, 1f, element.glR * 0.85f, element.glG * 0.85f, element.glB * 0.85f)
         // Wooden Wing Chun sparring arms sticking outward
         for (side in handSides) {
-            drawFromMatrix(handRootMatrix, capsuleMesh, side * 0.26f * scale, 1.12f * scale, 0.08f * scale, 12f, side * -38f, 0f, 0.12f * scale, 0.12f * scale, 0.56f * scale, woodR, woodG, woodB, 1f, 0f, 0f, 0f)
+            drawFromMatrix(handRootMatrix, forearmMesh, side * 0.26f * scale, 1.12f * scale, 0.08f * scale, 12f, side * -38f, 0f, 0.12f * scale, 0.12f * scale, 0.56f * scale, woodR, woodG, woodB, 1f, 0f, 0f, 0f)
         }
         // Wooden head peg + elemental ribbon crown
         drawFromMatrix(handRootMatrix, sphereMesh, 0f, 1.62f * scale, 0f, 0f, 0f, 0f, 0.22f * scale, 0.25f * scale, 0.22f * scale, woodR, woodG, woodB, 1f, flash * 0.3f, flash * 0.2f, 0f)
         drawFromMatrix(handRootMatrix, ringMesh, 0f, 1.68f * scale, 0f, 0f, sim.simTime * 110f, 0f, 0.26f * scale, 0.42f, 0.26f * scale, element.glGlowR, element.glGlowG, element.glGlowB, 1f, element.glR * 0.7f, element.glG * 0.7f, element.glB * 0.7f)
+        curSurfaceMode = 0f
 
         if (status == ElementStatus.BURN) {
-            drawMeshEuler(coneMesh, x, y + 1.3f, z, 0f, sim.simTime * 120f, 0f, 0.42f, 1.15f, 0.42f, 1f, 0.42f, 0.08f, 0.72f, 1f, 0.48f, 0.06f)
+            curToonStyle = ElementType.FIRE.shaderKind
+            drawMeshEuler(flameSculptMesh, x, y + 1.3f, z, 0f, sim.simTime * 120f, 0f, 0.56f, 1.25f, 0.56f, 1f, 0.42f, 0.08f, 0.78f, 1f, 0.48f, 0.06f)
+            curToonStyle = -1f
         } else if (status == ElementStatus.CHILL) {
-            drawMeshEuler(crystalMesh, x, y + 0.9f, z, 8f, 45f, 14f, 0.34f, 1.1f, 0.34f, 0.45f, 0.92f, 1f, 0.68f, 0.22f, 0.72f, 1f)
+            curToonStyle = ElementType.WATER.shaderKind
+            drawMeshEuler(iceClusterMesh, x, y + 0.95f, z, 8f, 45f, 14f, 0.65f, 1.15f, 0.65f, 0.45f, 0.92f, 1f, 0.80f, 0.22f, 0.72f, 1f)
+            curToonStyle = -1f
         } else if (status == ElementStatus.CRACK) {
             drawMeshEuler(ringMesh, x, y + 0.5f, z, 0f, sim.simTime * 80f, 0f, 0.85f, 0.9f, 0.85f, 0.38f, 0.92f, 0.38f, 0.75f, 0.25f, 0.85f, 0.28f)
         } else if (status == ElementStatus.LIFT) {
-            drawMeshEuler(ringMesh, x, y + 1.65f, z, 15f, sim.simTime * 260f, -12f, 0.92f, 0.65f, 0.92f, 0.88f, 0.96f, 1f, 0.68f, 0.55f, 0.78f, 1f)
+            curToonStyle = ElementType.AIR.shaderKind
+            drawMeshEuler(windVortexMesh, x, y + 1.45f, z, 12f, sim.simTime * 280f, -10f, 0.95f, 1.45f, 0.95f, 0.88f, 0.96f, 1f, 0.72f, 0.55f, 0.78f, 1f)
+            curToonStyle = -1f
         }
     }
 
@@ -964,46 +1177,51 @@ class AetherRenderer(
             }
         }
 
-        // 2. Flowing layered martial-arts skirt panels & back elemental battle cloak!
+        // 2. Sculpted draped martial-arts cloth tabard, billowing battle cloak & side skirt panels!
+        curSurfaceMode = 0f
         val skirtFlutter = sin(t * (if (isFlying) 11f else 3.8f)) * (if (isFlying) 16f else 7f)
-        // Front tabard sash panel flares gently forward (-Z -> +X pitch)
-        drawFromMatrix(handRootMatrix, cubeMesh, 0f, -0.22f, -0.21f, 12f + skirtFlutter * 0.4f, 0f, 0f, 0.28f, 0.56f, 0.045f, element.glR, element.glG, element.glB, 0.96f, er * 0.45f, eg * 0.45f, eb * 0.45f)
-        // Flowing back elemental cloak/cape billowing cleanly behind (+Z -> -X pitch)
-        drawFromMatrix(handRootMatrix, cubeMesh, 0f, -0.20f, 0.23f, -(if (isFlying) 38f else 18f) - skirtFlutter, 0f, 0f, 0.58f, 0.74f, 0.055f, element.glR * 0.9f, element.glG * 0.9f, element.glB * 0.9f, 0.94f, er * 0.35f, eg * 0.35f, eb * 0.35f)
+        // Draped front tabard sash panel with vertical cloth folds
+        drawFromMatrix(handRootMatrix, capeMesh, 0f, 0.02f, -0.20f, 10f + skirtFlutter * 0.4f, 180f, 0f, 0.30f, 0.58f, 0.42f, element.glR, element.glG, element.glB, 0.97f, er * 0.40f, eg * 0.40f, eb * 0.40f)
+        // Billowing sculpted back elemental cloak/cape curving organically behind
+        drawFromMatrix(handRootMatrix, capeMesh, 0f, 0.05f, 0.21f, -(if (isFlying) 36f else 16f) - skirtFlutter, 0f, 0f, 0.66f, 0.84f, 0.75f, element.glR * 0.9f, element.glG * 0.9f, element.glB * 0.9f, 0.96f, er * 0.32f, eg * 0.32f, eb * 0.32f)
         for (side in handSides) {
-            drawFromMatrix(handRootMatrix, cubeMesh, side * 0.28f, -0.18f, 0f, 0f, 0f, side * (16f + skirtFlutter * 0.4f), 0.05f, 0.52f, 0.34f, tunicR * 1.15f, tunicG * 1.15f, tunicB * 1.15f, 1f, er * 0.2f, eg * 0.2f, eb * 0.2f)
+            drawFromMatrix(handRootMatrix, capeMesh, side * 0.26f, 0.02f, 0f, 0f, side * 90f, side * (14f + skirtFlutter * 0.4f), 0.38f, 0.56f, 0.36f, tunicR * 1.15f, tunicG * 1.15f, tunicB * 1.15f, 1f, er * 0.18f, eg * 0.18f, eb * 0.18f)
         }
 
-        // 3. Upper Torso (Pelvis -> Spine/Chest -> Shoulder Pauldrons -> Head!)
+        // 3. Upper Torso (Pelvis -> Sculpted Athletic V-Taper Chest -> Curved Armored Pauldrons -> Head!)
         Matrix.setIdentityM(childMatrix, 0)
         Matrix.rotateM(childMatrix, 0, bodyTwist, 0f, 1f, 0f)
         Matrix.rotateM(childMatrix, 0, bodyPitch, 1f, 0f, 0f)
         Matrix.multiplyMM(palmMatrix, 0, handRootMatrix, 0, childMatrix, 0)
 
-        // Ornate elemental waist sash & gold buckle
-        drawFromMatrix(palmMatrix, cylMesh, 0f, 0.04f, 0f, 0f, 0f, 0f, 0.31f, 0.16f, 0.21f, element.glR, element.glG, element.glB, 1f, er * 0.6f, eg * 0.6f, eb * 0.6f)
+        // Ornate elemental waist obi sash & forged gold buckle
+        drawFromMatrix(palmMatrix, cylMesh, 0f, 0.04f, 0f, 0f, 0f, 0f, 0.31f, 0.16f, 0.21f, element.glR, element.glG, element.glB, 1f, er * 0.55f, eg * 0.55f, eb * 0.55f)
         drawFromMatrix(palmMatrix, sphereMesh, 0f, 0.04f, -0.20f, 0f, 0f, 0f, 0.085f, 0.085f, 0.045f, trimR, trimG, trimB, 1f, 0.42f, 0.28f, 0.05f)
-        // Broad athletic tapered torso tunic + glowing elemental chest V-trim
-        drawFromMatrix(palmMatrix, cubeMesh, 0f, 0.36f + breathe, 0f, 0f, 0f, 0f, 0.58f, 0.60f, 0.34f, tunicR, tunicG, tunicB, 1f, er * 0.28f, eg * 0.28f, eb * 0.28f)
-        drawFromMatrix(palmMatrix, cubeMesh, 0f, 0.40f + breathe, -0.175f, 0f, 0f, 0f, 0.26f, 0.42f, 0.05f, element.glR, element.glG, element.glB, 1f, er * 0.65f, eg * 0.65f, eb * 0.65f)
-        // Sculpted curved elemental shoulder pauldrons with gold trim!
+        // High-poly anatomically sculpted martial-arts chest/pectorals torso + elemental lapel crest
+        drawFromMatrix(palmMatrix, torsoMesh, 0f, 0.36f + breathe, 0f, 0f, 0f, 0f, 0.62f, 0.64f, 0.38f, tunicR, tunicG, tunicB, 1f, er * 0.24f, eg * 0.24f, eb * 0.24f)
+        drawFromMatrix(palmMatrix, torsoMesh, 0f, 0.39f + breathe, -0.025f, 0f, 0f, 0f, 0.32f, 0.46f, 0.37f, element.glR, element.glG, element.glB, 1f, er * 0.55f, eg * 0.55f, eb * 0.55f)
+        // Sculpted curved layered shoulder pauldrons with brushed gold trim!
         for (side in handSides) {
-            drawFromMatrix(palmMatrix, sphereMesh, side * 0.35f, 0.58f + breathe, 0f, 0f, 0f, side * -18f, 0.17f, 0.13f, 0.20f, element.glR, element.glG, element.glB, 1f, er * 0.45f, eg * 0.45f, eb * 0.45f)
-            drawFromMatrix(palmMatrix, ringMesh, side * 0.36f, 0.55f + breathe, 0f, 0f, 0f, side * -22f, 0.18f, 0.36f, 0.18f, trimR, trimG, trimB, 1f, 0.32f, 0.22f, 0.04f)
+            drawFromMatrix(palmMatrix, pauldronMesh, side * 0.34f, 0.57f + breathe, 0f, 0f, side * -12f, side * -22f, 0.26f, 0.18f, 0.28f, element.glR, element.glG, element.glB, 1f, er * 0.40f, eg * 0.40f, eb * 0.40f)
+            drawFromMatrix(palmMatrix, ringMesh, side * 0.36f, 0.55f + breathe, 0f, 0f, 0f, side * -22f, 0.19f, 0.34f, 0.19f, trimR, trimG, trimB, 1f, 0.32f, 0.22f, 0.04f)
         }
 
-        // 4. Sculpted Head, Hair, Topknot Bun & Fluttering Headband Ribbons!
+        // 4. Sculpted Head, Layered Hair Crown/Bangs, Topknot Bun & Fluttering Headband Ribbons!
         drawFromMatrix(palmMatrix, cylMesh, 0f, 0.72f + breathe, 0f, 0f, 0f, 0f, 0.11f, 0.16f, 0.11f, skinR, skinG, skinB, 1f, 0f, 0f, 0f)
         drawFromMatrix(palmMatrix, sphereMesh, 0f, 0.90f + breathe, 0f, 0f, 0f, 0f, 0.21f, 0.24f, 0.21f, skinR, skinG, skinB, 1f, flash * 0.4f, flash * 0.3f, flash * 0.2f)
-        // Sculpted dark hair cap & martial-arts topknot bun tied with gold band
+        // Sculpted dark hair volume, dynamic crown spikes & topknot bun tied with gold band
         drawFromMatrix(palmMatrix, sphereMesh, 0f, 0.96f + breathe, 0.03f, 0f, 0f, 0f, 0.225f, 0.20f, 0.225f, hairR, hairG, hairB, 1f, 0f, 0f, 0f)
+        for (side in handSides) {
+            drawFromMatrix(palmMatrix, coneMesh, side * 0.16f, 0.98f + breathe, -0.10f, 45f, side * -25f, side * -32f, 0.09f, 0.22f, 0.09f, hairR, hairG, hairB, 1f, 0f, 0f, 0f)
+            drawFromMatrix(palmMatrix, coneMesh, side * 0.18f, 1.03f + breathe, 0.10f, -38f, side * 18f, side * -42f, 0.10f, 0.26f, 0.10f, hairR, hairG, hairB, 1f, 0f, 0f, 0f)
+        }
         drawFromMatrix(palmMatrix, sphereMesh, 0f, 1.15f + breathe, 0.09f, 0f, 0f, 0f, 0.095f, 0.105f, 0.095f, hairR, hairG, hairB, 1f, 0f, 0f, 0f)
         drawFromMatrix(palmMatrix, ringMesh, 0f, 1.10f + breathe, 0.08f, 0f, 0f, 0f, 0.095f, 0.35f, 0.095f, trimR, trimG, trimB, 1f, 0.32f, 0.20f, 0.04f)
-        // Glowing elemental headband + fluttering back ribbons
+        // Glowing elemental headband + draped fluttering back ribbons
         drawFromMatrix(palmMatrix, ringMesh, 0f, 0.96f + breathe, 0f, 0f, 0f, 0f, 0.23f, 0.55f, 0.23f, element.glGlowR, element.glGlowG, element.glGlowB, 1f, element.glR * 0.65f, element.glG * 0.65f, element.glB * 0.65f)
         for (side in handSides) {
             val rFlutter = sin(t * (if (isFlying) 14f else 5.2f) + side) * (if (isFlying) 24f else 12f)
-            drawFromMatrix(palmMatrix, cubeMesh, side * 0.08f, 0.90f + breathe, 0.34f, 48f + rFlutter, side * 14f, rFlutter * 0.4f, 0.055f, 0.025f, 0.48f, element.glGlowR, element.glGlowG, element.glGlowB, 0.95f, element.glR * 0.6f, element.glG * 0.6f, element.glB * 0.6f)
+            drawFromMatrix(palmMatrix, capeMesh, side * 0.08f, 0.95f + breathe, 0.21f, -52f - rFlutter, side * 14f, rFlutter * 0.4f, 0.08f, 0.48f, 0.25f, element.glGlowR, element.glGlowG, element.glGlowB, 0.95f, element.glR * 0.55f, element.glG * 0.55f, element.glB * 0.55f)
         }
         // Subtle glowing martial-arts eyes (blazing pure white-gold in Avatar State!)
         val eyeE = if (avatarActive) 1.25f else 0.45f
@@ -1011,7 +1229,7 @@ class AetherRenderer(
             drawFromMatrix(palmMatrix, sphereMesh, side * 0.075f, 0.91f + breathe, -0.19f, 0f, 0f, 0f, 0.032f, 0.022f, 0.02f, 1f, 0.96f, 0.85f, 1f, (if (avatarActive) 1f else element.glGlowR) * eyeE, (if (avatarActive) 0.95f else element.glGlowG) * eyeE, (if (avatarActive) 0.65f else element.glGlowB) * eyeE)
         }
 
-        // 5. Hierarchical Articulated Arms (Shoulder -> Upper Arm -> Elbow -> Bent Forearm -> Bracer -> Glowing Hand!)
+        // 5. High-Poly Articulated Muscular Arms (Shoulder -> Upper Arm -> Elbow -> Sculpted Forearm -> Bracer -> Glowing Hand!)
         for (hi in 0 until 2) {
             val side = handSides[hi]
             val shoulderPitch: Float
@@ -1056,24 +1274,24 @@ class AetherRenderer(
                 }
             }
 
-            // Shoulder pivot -> upper arm bone extending along -Z
+            // Shoulder pivot -> muscular upper arm bone extending along -Z
             Matrix.setIdentityM(childMatrix, 0)
             Matrix.translateM(childMatrix, 0, side * 0.36f, 0.54f + breathe, 0f)
             Matrix.rotateM(childMatrix, 0, side * shoulderOut, 0f, 1f, 0f)
             Matrix.rotateM(childMatrix, 0, -shoulderPitch, 1f, 0f, 0f)
             Matrix.multiplyMM(bone1Matrix, 0, palmMatrix, 0, childMatrix, 0)
 
-            drawFromMatrix(bone1Matrix, capsuleMesh, 0f, 0f, 0f, 0f, 0f, 0f, 0.16f, 0.15f, 0.36f, tunicR, tunicG, tunicB, 1f, er * 0.15f, eg * 0.15f, eb * 0.15f)
+            drawFromMatrix(bone1Matrix, forearmMesh, 0f, 0f, 0f, 0f, 0f, 0f, 0.165f, 0.155f, 0.36f, tunicR, tunicG, tunicB, 1f, er * 0.15f, eg * 0.15f, eb * 0.15f)
 
-            // Elbow joint -> bent forearm sleeve + gold cuff + glowing hand!
+            // Elbow joint -> sculpted muscular forearm sleeve + gold cuff + glowing hand!
             Matrix.setIdentityM(childMatrix, 0)
             Matrix.translateM(childMatrix, 0, 0f, 0f, -0.36f)
             Matrix.rotateM(childMatrix, 0, elbowBend, 1f, 0f, 0f)
             Matrix.multiplyMM(bone2Matrix, 0, bone1Matrix, 0, childMatrix, 0)
 
-            drawFromMatrix(bone2Matrix, sphereMesh, 0f, 0f, 0f, 0f, 0f, 0f, 0.082f, 0.082f, 0.082f, tunicR * 1.15f, tunicG * 1.15f, tunicB * 1.15f, 1f, 0f, 0f, 0f)
-            drawFromMatrix(bone2Matrix, capsuleMesh, 0f, 0f, 0f, 0f, 0f, 0f, 0.15f, 0.14f, 0.34f, element.glR, element.glG, element.glB, 1f, er * 0.45f, eg * 0.45f, eb * 0.45f)
-            drawFromMatrix(bone2Matrix, ringMesh, 0f, 0f, -0.28f, 90f, 0f, 0f, 0.082f, 0.38f, 0.082f, trimR, trimG, trimB, 1f, 0.32f, 0.22f, 0.04f)
+            drawFromMatrix(bone2Matrix, sphereMesh, 0f, 0f, 0f, 0f, 0f, 0f, 0.084f, 0.084f, 0.084f, tunicR * 1.15f, tunicG * 1.15f, tunicB * 1.15f, 1f, 0f, 0f, 0f)
+            drawFromMatrix(bone2Matrix, forearmMesh, 0f, 0f, 0f, 0f, 0f, 0f, 0.155f, 0.145f, 0.34f, element.glR, element.glG, element.glB, 1f, er * 0.42f, eg * 0.42f, eb * 0.42f)
+            drawFromMatrix(bone2Matrix, ringMesh, 0f, 0f, -0.28f, 90f, 0f, 0f, 0.084f, 0.38f, 0.084f, trimR, trimG, trimB, 1f, 0.32f, 0.22f, 0.04f)
             // Sculpted glowing bender hand at wrist tip (tinted with custom HandGlowStyle!)
             drawFromMatrix(bone2Matrix, palmMesh, 0f, 0f, -0.32f, 0f, 0f, 0f, 0.15f, 0.14f, 0.18f, skinR, skinG, skinB, 1f, glowR * 0.35f, glowG * 0.35f, glowB * 0.35f)
             drawFromMatrix(bone2Matrix, sphereMesh, 0f, -0.02f, -0.44f, 0f, 0f, 0f, 0.088f, 0.088f, 0.088f, glowR, glowG, glowB, 1f, glowR * 0.92f, glowG * 0.92f, glowB * 0.92f)
@@ -1083,39 +1301,49 @@ class AetherRenderer(
 
             if (isFlying) {
                 val pulse = 0.85f + sin(t * 38f + side) * 0.18f
-                drawFromMatrix(bone2Matrix, coneMesh, 0f, -0.68f * pulse, -0.40f, 180f, 0f, 0f, 0.24f, 1.38f * pulse, 0.24f, element.glR, element.glG, element.glB, 0.68f, glowR * 1.15f, glowG * 1.15f, glowB * 1.15f)
+                curToonStyle = element.shaderKind
+                drawFromMatrix(bone2Matrix, flameSculptMesh, 0f, -0.68f * pulse, -0.40f, 180f, t * 260f, 0f, 0.32f, 1.38f * pulse, 0.32f, element.glR, element.glG, element.glB, 0.74f, glowR * 1.15f, glowG * 1.15f, glowB * 1.15f)
+                curToonStyle = -1f
                 drawFromMatrix(bone2Matrix, coneMesh, 0f, -0.40f * pulse, -0.40f, 180f, 0f, 0f, 0.12f, 0.78f * pulse, 0.12f, 1f, 0.96f, 0.85f, 0.90f, glowR, glowG, glowB)
             }
         }
 
         if (isDeflecting) {
+            curToonStyle = element.shaderKind
             drawMesh(
                 ringMesh, x + fwdX * 0.85f, y + 1.32f, z + fwdZ * 0.85f,
                 yawDeg, 1.15f, 3.2f, 1.15f,
                 element.glGlowR, element.glGlowG, element.glGlowB, 0.8f,
                 element.glR * 0.9f, element.glG * 0.9f, element.glB * 0.9f
             )
+            curToonStyle = -1f
         }
 
-        // Visual elemental status aura around afflicted bender
+        // Visual sculpted elemental status aura around afflicted bender
         when (status) {
             ElementStatus.BURN -> {
+                curToonStyle = ElementType.FIRE.shaderKind
                 for (k in 0 until 3) {
                     val ang = sim.simTime * 6f + k * 2.1f
-                    drawMeshEuler(coneMesh, x + cos(ang) * 0.5f, y + 1.1f + (k * 0.15f), z + sin(ang) * 0.5f, 0f, 0f, sin(ang) * 14f, 0.22f, 0.85f, 0.22f, 1f, 0.42f, 0.08f, 0.78f, 1f, 0.48f, 0.05f)
+                    drawMeshEuler(flameSculptMesh, x + cos(ang) * 0.5f, y + 1.1f + (k * 0.15f), z + sin(ang) * 0.5f, 0f, sim.simTime * 140f, sin(ang) * 14f, 0.34f, 0.92f, 0.34f, 1f, 0.42f, 0.08f, 0.84f, 1f, 0.48f, 0.05f)
                 }
+                curToonStyle = -1f
             }
             ElementStatus.CHILL -> {
+                curToonStyle = ElementType.WATER.shaderKind
                 for (k in 0 until 4) {
                     val ang = k * 1.57f
-                    drawMeshEuler(crystalMesh, x + cos(ang) * 0.48f, y + 0.55f, z + sin(ang) * 0.48f, 10f, k * 90f, 18f, 0.24f, 0.95f, 0.24f, 0.45f, 0.92f, 1f, 0.74f, 0.22f, 0.75f, 1f)
+                    drawMeshEuler(iceClusterMesh, x + cos(ang) * 0.48f, y + 0.55f, z + sin(ang) * 0.48f, 10f, k * 90f, 18f, 0.42f, 0.98f, 0.42f, 0.45f, 0.92f, 1f, 0.82f, 0.22f, 0.75f, 1f)
                 }
+                curToonStyle = -1f
             }
             ElementStatus.CRACK -> {
                 drawMeshEuler(ringMesh, x, y + 0.35f, z, 0f, sim.simTime * 80f, 0f, 0.88f, 1.1f, 0.88f, 0.38f, 0.92f, 0.38f, 0.75f, 0.25f, 0.85f, 0.28f)
             }
             ElementStatus.LIFT -> {
-                drawMeshEuler(ringMesh, x, y + 1.55f, z, 15f, sim.simTime * 280f, -12f, 0.95f, 0.7f, 0.95f, 0.88f, 0.96f, 1f, 0.68f, 0.55f, 0.78f, 1f)
+                curToonStyle = ElementType.AIR.shaderKind
+                drawMeshEuler(windVortexMesh, x, y + 1.35f, z, 12f, sim.simTime * 300f, -10f, 1.05f, 1.65f, 1.05f, 0.88f, 0.96f, 1f, 0.72f, 0.55f, 0.78f, 1f)
+                curToonStyle = -1f
             }
             ElementStatus.NONE -> {}
         }
@@ -1128,8 +1356,19 @@ class AetherRenderer(
             for (k in elements.indices) {
                 val oe = elements[k]
                 val ang = sim.simTime * 3.8f + k * 1.57f
-                drawMesh(sphereMesh, x + cos(ang) * 1.22f, y + 1.38f + sin(sim.simTime * 5f + k) * 0.28f, z + sin(ang) * 1.22f, 0f, 0.20f, 0.20f, 0.20f, oe.glGlowR, oe.glGlowG, oe.glGlowB, 1f, oe.glR, oe.glG, oe.glB)
+                val ox = x + cos(ang) * 1.22f
+                val oy = y + 1.38f + sin(sim.simTime * 5f + k) * 0.28f
+                val oz = z + sin(ang) * 1.22f
+                curToonStyle = oe.shaderKind
+                val orbMesh = when (oe) {
+                    ElementType.FIRE -> flameSculptMesh
+                    ElementType.WATER -> iceClusterMesh
+                    ElementType.EARTH -> boulderSculptMesh
+                    ElementType.AIR -> windVortexMesh
+                }
+                drawMeshEuler(orbMesh, ox, oy, oz, 0f, sim.simTime * 180f, 0f, 0.30f, 0.36f, 0.30f, oe.glGlowR, oe.glGlowG, oe.glGlowB, 0.95f, oe.glR, oe.glG, oe.glB)
             }
+            curToonStyle = -1f
         }
     }
 
@@ -1422,14 +1661,15 @@ class AetherRenderer(
                 gR * glowBoost, gG * glowBoost, gB * glowBoost
             )
 
-            // 6. Iron Man Dual-Hand Thruster Cones OR counter-rotating elemental sigil rings (anime cel-shaded!)
+            // 6. Sculpted Elemental Palm Manifestation / Flight Thruster Plumes
             curToonStyle = el.shaderKind
             if (isFlying) {
                 val pulse = 0.86f + sin(t * 42f + side) * 0.16f
+                val jetMesh = if (el == ElementType.AIR) windVortexMesh else flameSculptMesh
                 drawFromMatrix(
-                    palmMatrix, coneMesh, 0f, -0.34f * pulse, -0.056f, 180f, 0f, 0f,
-                    0.13f, 0.68f * pulse, 0.13f,
-                    gR, gG, gB, 0.72f,
+                    palmMatrix, jetMesh, 0f, -0.34f * pulse, -0.056f, 180f, t * 280f * side, 0f,
+                    0.16f, 0.72f * pulse, 0.16f,
+                    gR, gG, gB, 0.78f,
                     gR * 1.12f, gG * 1.12f, gB * 1.12f
                 )
                 drawFromMatrix(
@@ -1446,18 +1686,58 @@ class AetherRenderer(
                     gR * 0.9f, gG * 0.9f, gB * 0.9f
                 )
             } else {
+                // Hovering real sculpted elemental manifestation (Flame plume, Ice cluster, Floating basalt rock, or Wind helix!)
+                val hoverY = 0.080f + sin(t * 4.2f + phase) * 0.008f
+                when (el) {
+                    ElementType.FIRE -> {
+                        drawFromMatrix(
+                            palmMatrix, flameSculptMesh, 0f, hoverY, -0.062f,
+                            0f, t * 170f * side, 0f,
+                            0.068f, 0.105f, 0.068f,
+                            1f, 0.50f, 0.08f, 0.92f,
+                            gR * glowBoost, gG * glowBoost, gB * glowBoost
+                        )
+                    }
+                    ElementType.WATER -> {
+                        drawFromMatrix(
+                            palmMatrix, iceClusterMesh, 0f, hoverY, -0.062f,
+                            12f, t * 120f * side, side * -10f,
+                            0.072f, 0.095f, 0.072f,
+                            0.46f, 0.92f, 1f, 0.90f,
+                            gR * glowBoost * 0.8f, gG * glowBoost * 0.8f, gB * glowBoost * 0.8f
+                        )
+                    }
+                    ElementType.EARTH -> {
+                        drawFromMatrix(
+                            palmMatrix, boulderSculptMesh, 0f, hoverY, -0.062f,
+                            t * 75f, t * 110f * side, 0f,
+                            0.058f, 0.058f, 0.058f,
+                            0.42f, 0.36f, 0.28f, 1f,
+                            gR * 0.45f, gG * 0.72f, gB * 0.40f
+                        )
+                    }
+                    ElementType.AIR -> {
+                        drawFromMatrix(
+                            palmMatrix, windVortexMesh, 0f, hoverY, -0.062f,
+                            14f, t * 320f * side, side * -12f,
+                            0.074f, 0.098f, 0.074f,
+                            0.82f, 0.98f, 1f, 0.82f,
+                            gR * glowBoost * 0.75f, gG * glowBoost * 0.75f, gB * glowBoost * 0.75f
+                        )
+                    }
+                }
                 // Inner orbiting elemental sigil ring + crisp slender counter-rotating rune halo!
                 drawFromMatrix(
                     palmMatrix, ringMesh, 0f, 0.068f, -0.062f,
                     18f, t * 145f * side, side * -12f,
-                    0.088f, 0.22f, 0.088f,
-                    gR, gG, gB, 0.92f,
+                    0.092f, 0.20f, 0.092f,
+                    gR, gG, gB, 0.90f,
                     gR * glowBoost, gG * glowBoost, gB * glowBoost
                 )
                 drawFromMatrix(
                     palmMatrix, ringMesh, 0f, 0.055f, -0.066f,
                     -36f, -t * 210f * side, side * 24f,
-                    0.118f, 0.12f, 0.118f,
+                    0.120f, 0.12f, 0.120f,
                     trimR, trimG, trimB, 0.65f,
                     gR * 0.55f, gG * 0.55f, gB * 0.55f
                 )
@@ -1544,20 +1824,20 @@ class AetherRenderer(
             val tanZ = b.dirX
             when (b.element) {
                 ElementType.EARTH -> {
-                    GLES30.glUniform1f(uOutlineWidth, 0.026f)
+                    GLES30.glUniform1f(uOutlineWidth, 0.016f)
                     GLES30.glUniform3f(uOutlineColor, 0.028f, 0.022f, 0.032f)
                     drawEarthWall(b, yawDeg, h, 0f, tanX, tanZ)
                 }
                 ElementType.WATER -> {
-                    GLES30.glUniform1f(uOutlineWidth, 0.020f)
+                    GLES30.glUniform1f(uOutlineWidth, 0.012f)
                     GLES30.glUniform3f(uOutlineColor, 0.02f, 0.09f, 0.24f)
                     drawWaterIceWall(b, yawDeg, h, 0f, tanX, tanZ)
                 }
                 else -> Unit
             }
         }
-        GLES30.glUniform1f(uOutlineWidth, 0.028f)
-        GLES30.glUniform3f(uOutlineColor, 0.03f, 0.02f, 0.05f)
+        GLES30.glUniform1f(uOutlineWidth, 0.014f)
+        GLES30.glUniform3f(uOutlineColor, 0.03f, 0.025f, 0.055f)
     }
 
     private fun drawFireWall(b: BarrierSlot, yawDeg: Float, h: Float, flash: Float, tanX: Float, tanZ: Float) {
@@ -1627,11 +1907,11 @@ class AetherRenderer(
             val lean = wave * 12f + frac * 10f
             val offZ = (if (k % 2 == 0) 0.16f else -0.14f)
             drawMeshEuler(
-                coneMesh,
+                flameSculptMesh,
                 lx + b.dirX * offZ, ly - 0.12f + fH * 0.48f, lz + b.dirZ * offZ,
-                wave * 7f, yawDeg + k * 23f, lean,
-                0.56f, fH, 0.44f,
-                0.98f, 0.28f + flash * 0.4f, 0.03f, 0.84f,
+                wave * 7f, yawDeg + k * 37f + t * 90f, lean,
+                0.74f, fH * 1.06f, 0.62f,
+                0.98f, 0.28f + flash * 0.4f, 0.03f, 0.88f,
                 0.28f + flash, 0.08f, 0.01f
             )
         }
@@ -1673,10 +1953,10 @@ class AetherRenderer(
             val gy = ArenaGeometry.getArenaHeight(bx, bz)
             val rH = h * (0.24f + (k % 3) * 0.06f)
             drawMeshEuler(
-                rockSlabMesh,
-                bx, gy - 0.12f + rH * 0.42f, bz,
+                boulderSculptMesh,
+                bx, gy - 0.06f + rH * 0.44f, bz,
                 side * (22f + (k % 3) * 6f), yawDeg + k * 47f, frac * 18f,
-                0.68f + (k % 2) * 0.16f, rH, 0.64f,
+                0.76f + (k % 2) * 0.18f, rH * 1.15f, 0.72f,
                 0.30f + flash, 0.25f + flash, 0.20f + flash, 1f,
                 0.03f, 0.09f, 0.03f
             )
@@ -1732,11 +2012,11 @@ class AetherRenderer(
                 val gy = ArenaGeometry.getArenaHeight(sx, sz)
                 val spurH = h * (0.42f + (k % 2) * 0.10f)
                 drawMeshEuler(
-                    iceShardMesh,
-                    sx, gy - 0.10f + spurH * 0.45f, sz,
-                    side * 34f, yawDeg + side * 20f + frac * 18f, frac * 22f,
-                    0.56f, spurH, 0.58f,
-                    0.44f + flash, 0.88f, 1.0f, 0.92f,
+                    iceClusterMesh,
+                    sx, gy - 0.06f + spurH * 0.46f, sz,
+                    side * 28f, yawDeg + side * 20f + frac * 18f, frac * 22f,
+                    0.78f, spurH * 1.12f, 0.76f,
+                    0.44f + flash, 0.88f, 1.0f, 0.94f,
                     0.18f + flash, 0.48f, 0.72f
                 )
             }
@@ -1790,7 +2070,19 @@ class AetherRenderer(
             )
         }
 
-        // 3. Sweeping diagonal crescent wind-blade gusts rising across the flanks and crown
+        // 3. Flanking sculpted helical wind vortices + sweeping crescent blade gusts!
+        for (side in handSides) {
+            val vx = b.x + tanX * (side * b.halfWidth * 0.86f)
+            val vz = b.z + tanZ * (side * b.halfWidth * 0.86f)
+            drawMeshEuler(
+                windVortexMesh,
+                vx, b.y + h * 0.50f, vz,
+                0f, t * 380f * side, side * 6f,
+                0.95f, h * 1.05f, 0.95f,
+                0.78f + flash, 0.97f, 1.0f, 0.74f,
+                0.24f + flash, 0.56f, 0.62f
+            )
+        }
         for (k in 0 until 4) {
             val frac = (k.toFloat() / 3f) * 2f - 1f
             val phase = ((k * 0.25f + t * 0.9f) % 1f)
@@ -1863,20 +2155,24 @@ class AetherRenderer(
             } else {
                 when (el) {
                     ElementType.FIRE -> {
-                        drawMesh(sphereMesh, p.x, p.y, p.z, headingDeg, p.radius * 1.02f, p.radius * 1.02f, p.radius * 1.02f, 1f, 0.94f, 0.52f, 1f, 1f, 0.65f, 0.16f)
-                        drawMeshEuler(coneMesh, p.x, p.y, p.z, 90f, headingDeg, 0f, p.radius * 1.25f, p.radius * 3.3f, p.radius * 1.25f, 1f, 0.34f, 0.05f, 0.88f, 1f, 0.45f, 0.06f)
+                        // Sculpted twisting living Fireball plume + blazing incandescent core!
+                        drawMeshEuler(flameSculptMesh, p.x, p.y, p.z, 90f, headingDeg, sim.simTime * 340f, p.radius * 1.48f, p.radius * 3.1f, p.radius * 1.48f, 1f, 0.36f, 0.05f, 0.92f, 1f, 0.48f, 0.06f)
+                        drawMesh(sphereMesh, p.x, p.y, p.z, headingDeg, p.radius * 0.88f, p.radius * 0.88f, p.radius * 0.88f, 1f, 0.94f, 0.56f, 1f, 1f, 0.68f, 0.18f)
                     }
                     ElementType.EARTH -> {
-                        drawMeshEuler(crystalMesh, p.x, p.y, p.z, sim.simTime * 380f, sim.simTime * 290f, 0f, p.radius * 1.22f, p.radius * 1.52f, p.radius * 1.22f, 0.42f, 0.36f, 0.28f, 1f, 0.24f, 0.65f, 0.20f)
-                        drawMeshEuler(ringMesh, p.x, p.y, p.z, 65f, headingDeg - sim.simTime * 210f, 0f, p.radius * 1.48f, 0.42f, p.radius * 1.48f, 0.38f, 0.96f, 0.52f, 0.76f, 0.28f, 0.85f, 0.35f)
+                        // Sculpted angular tectonic volcanic basalt Boulder Shot + glowing jade spin ring!
+                        drawMeshEuler(boulderSculptMesh, p.x, p.y, p.z, sim.simTime * 340f, sim.simTime * 270f, 0f, p.radius * 1.38f, p.radius * 1.38f, p.radius * 1.38f, 0.42f, 0.36f, 0.28f, 1f, 0.24f, 0.65f, 0.20f)
+                        drawMeshEuler(ringMesh, p.x, p.y, p.z, 65f, headingDeg - sim.simTime * 210f, 0f, p.radius * 1.52f, 0.42f, p.radius * 1.52f, 0.38f, 0.96f, 0.52f, 0.76f, 0.28f, 0.85f, 0.35f)
                     }
                     ElementType.WATER -> {
-                        drawMeshEuler(coneMesh, p.x, p.y, p.z, -90f, headingDeg, 0f, p.radius * 0.78f, p.radius * 3.5f, p.radius * 0.78f, 0.48f, 0.94f, 1f, 0.92f, 0.32f, 0.88f, 1f)
-                        drawMeshEuler(waveArcMesh, p.x, p.y, p.z, 18f, headingDeg + sim.simTime * 240f, 0f, p.radius * 1.45f, p.radius * 0.95f, p.radius * 1.05f, 0.22f, 0.86f, 1f, 0.76f, 0.32f, 0.82f, 1f)
+                        // Sculpted multi-prong Glacier Ice Crystal Spear + curling Hokusai frost wave!
+                        drawMeshEuler(iceClusterMesh, p.x, p.y, p.z, -90f, headingDeg, sim.simTime * 210f, p.radius * 1.18f, p.radius * 3.1f, p.radius * 1.18f, 0.48f, 0.94f, 1f, 0.94f, 0.32f, 0.88f, 1f)
+                        drawMeshEuler(waveArcMesh, p.x, p.y, p.z, 18f, headingDeg + sim.simTime * 240f, 0f, p.radius * 1.48f, p.radius * 0.98f, p.radius * 1.08f, 0.22f, 0.86f, 1f, 0.78f, 0.32f, 0.82f, 1f)
                     }
                     ElementType.AIR -> {
-                        drawMeshEuler(ringMesh, p.x, p.y, p.z, 18f, headingDeg + sim.simTime * 420f, 0f, p.radius * 1.72f, 0.78f, p.radius * 1.72f, cr, cg, cb, 0.88f, cr * 0.95f, cg * 0.95f, cb * 0.95f)
-                        drawMeshEuler(ringMesh, p.x, p.y, p.z, -72f, headingDeg - sim.simTime * 360f, 0f, p.radius * 1.28f, 0.58f, p.radius * 1.28f, 1f, 1f, 1f, 0.78f, cr * 0.75f, cg * 0.85f, cb)
+                        // Sculpted triple-helix Wind Vortex Lance + twin razor gale rings!
+                        drawMeshEuler(windVortexMesh, p.x, p.y, p.z, -90f, headingDeg, sim.simTime * 520f, p.radius * 1.48f, p.radius * 2.95f, p.radius * 1.48f, cr, cg, cb, 0.86f, cr * 0.92f, cg * 0.95f, cb * 0.98f)
+                        drawMeshEuler(ringMesh, p.x, p.y, p.z, 18f, headingDeg + sim.simTime * 420f, 0f, p.radius * 1.72f, 0.68f, p.radius * 1.72f, cr, cg, cb, 0.84f, cr * 0.95f, cg * 0.95f, cb * 0.95f)
                     }
                 }
             }
@@ -2174,7 +2470,8 @@ class AetherRenderer(
 
         val isGold = (r > 0.80f && g > 0.60f && b < 0.36f && er > 0.15f)
         val matM = if (isGold) 0.90f else curMetallic
-        val matR = if (isGold) 0.24f else 0.52f
+        val matR = if (isGold) 0.22f else 0.48f
+        val surfMode = if (isGold) 2f else curSurfaceMode
 
         Matrix.multiplyMM(mvpMatrix, 0, vpMatrix, 0, modelMatrix, 0)
         GLES30.glUniformMatrix4fv(uLitMvp, 1, false, mvpMatrix, 0)
@@ -2183,6 +2480,7 @@ class AetherRenderer(
         GLES30.glUniform3f(uLitEmissive, er, eg, eb)
         GLES30.glUniform2f(uLitMaterial, matM, matR)
         GLES30.glUniform1f(uLitToonStyle, curToonStyle)
+        GLES30.glUniform1f(uLitSurfaceMode, surfMode)
         mesh.bindAndDraw()
         if (a < 0.99f) {
             GLES30.glDisable(GLES30.GL_BLEND)
@@ -2230,6 +2528,7 @@ class AetherRenderer(
         GLES30.glUniform3f(uLitEmissive, er, eg, eb)
         GLES30.glUniform2f(uLitMaterial, curMetallic, curRoughness)
         GLES30.glUniform1f(uLitToonStyle, curToonStyle)
+        GLES30.glUniform1f(uLitSurfaceMode, curSurfaceMode)
         mesh.bindAndDraw()
         if (a < 0.99f) {
             GLES30.glDisable(GLES30.GL_BLEND)
@@ -2278,11 +2577,12 @@ class AetherRenderer(
             return
         }
 
-        // Auto-infer crisp PBR metallic/roughness material cues from surface emissive/gold tones
+        // Auto-infer crisp PBR metallic/roughness & procedural surface cues from gold/ice tones
         val isGold = (r > 0.80f && g > 0.60f && b < 0.36f && er > 0.15f)
         val isIce = (b > 0.85f && g > 0.72f && a < 0.95f)
         val matM = if (isGold) 0.92f else if (isIce) 0.18f else curMetallic
-        val matR = if (isGold) 0.24f else if (isIce) 0.14f else curRoughness
+        val matR = if (isGold) 0.22f else if (isIce) 0.14f else curRoughness
+        val surfMode = if (isGold) 2f else curSurfaceMode
 
         Matrix.multiplyMM(mvpMatrix, 0, vpMatrix, 0, modelMatrix, 0)
         GLES30.glUniformMatrix4fv(uLitMvp, 1, false, mvpMatrix, 0)
@@ -2291,6 +2591,7 @@ class AetherRenderer(
         GLES30.glUniform3f(uLitEmissive, er, eg, eb)
         GLES30.glUniform2f(uLitMaterial, matM, matR)
         GLES30.glUniform1f(uLitToonStyle, curToonStyle)
+        GLES30.glUniform1f(uLitSurfaceMode, surfMode)
         mesh.bindAndDraw()
         if (a < 0.99f) {
             GLES30.glDisable(GLES30.GL_BLEND)
@@ -2420,6 +2721,7 @@ class AetherRenderer(
     /** Renders destructible Stone Toro Lanterns, Temple Braziers, and inner Ceramic Spirit Urns. */
     private fun drawDestructibleProps() {
         val t = sim.simTime
+        curSurfaceMode = 1f
         for (i in sim.props.indices) {
             val pr = sim.props[i]
             val flash = pr.hitFlash * 0.72f
@@ -2432,8 +2734,8 @@ class AetherRenderer(
             if (pr.destroyed) {
                 // Low cracked rubble base remains after shattering!
                 drawMesh(cylMesh, pr.x, py + 0.09f, pr.z, pr.yawDeg, pr.radius * 0.95f, 0.18f, pr.radius * 0.95f, 0.14f, 0.14f, 0.19f, 1f, 0.02f, 0.01f, 0.01f)
-                drawMeshEuler(cubeMesh, pr.x + 0.22f, py + 0.11f, pr.z - 0.16f, 18f, pr.yawDeg + 32f, 24f, 0.24f, 0.14f, 0.20f, 0.22f, 0.22f, 0.28f, 1f, 0f, 0f, 0f)
-                drawMeshEuler(cubeMesh, pr.x - 0.19f, py + 0.10f, pr.z + 0.21f, -14f, pr.yawDeg - 40f, -18f, 0.20f, 0.12f, 0.18f, 0.18f, 0.17f, 0.23f, 1f, 0f, 0f, 0f)
+                drawMeshEuler(boulderSculptMesh, pr.x + 0.22f, py + 0.11f, pr.z - 0.16f, 18f, pr.yawDeg + 32f, 24f, 0.24f, 0.16f, 0.22f, 0.22f, 0.22f, 0.28f, 1f, 0f, 0f, 0f)
+                drawMeshEuler(boulderSculptMesh, pr.x - 0.19f, py + 0.10f, pr.z + 0.21f, -14f, pr.yawDeg - 40f, -18f, 0.22f, 0.14f, 0.20f, 0.18f, 0.17f, 0.23f, 1f, 0f, 0f, 0f)
                 continue
             }
 
@@ -2451,20 +2753,26 @@ class AetherRenderer(
                     val flicker = 0.85f + sin(t * 13f + pr.index * 2.3f) * 0.18f
                     drawMesh(cylMesh, px, py + 1.0f, pz, 0f, 0.42f, 2.0f, 0.42f, 0.20f + flash, 0.23f + flash, 0.30f + flash, 1f, 0.04f, 0.03f, 0.05f)
                     drawMesh(ringMesh, px, py + 2.0f, pz, 0f, 0.62f, 0.6f, 0.62f, 0.92f, 0.72f, 0.24f, 1f, 0.45f + flash, 0.28f, 0.04f)
-                    drawMesh(coneMesh, px, py + 2.48f * flicker * 0.96f, pz, t * 45f, 0.36f, 0.95f * flicker, 0.36f, 1f, 0.54f, 0.12f, 0.86f, 1f, 0.62f, 0.18f)
+                    if (!renderingShadowPass) {
+                        curToonStyle = ElementType.FIRE.shaderKind
+                        drawMeshEuler(flameSculptMesh, px, py + 2.48f * flicker * 0.96f, pz, 0f, t * 75f, 0f, 0.48f, 1.05f * flicker, 0.48f, 1f, 0.54f, 0.12f, 0.90f, 1f, 0.62f, 0.18f)
+                        curToonStyle = -1f
+                    }
                 }
                 PropKind.URN -> {
                     // Ornate celadon-gold temple ceramic spirit jar flanking the center dais!
                     drawMesh(cylMesh, px, py + 0.10f, pz, pr.yawDeg, 0.46f, 0.20f, 0.46f, 0.18f, 0.20f, 0.28f, 1f, 0f, 0f, 0f)
+                    curSurfaceMode = 0f
                     drawMesh(sphereMesh, px, py + 0.68f, pz, pr.yawDeg, 0.46f, 0.56f, 0.46f, 0.14f + flash, 0.46f + flash * 0.6f, 0.48f + flash * 0.5f, 1f, 0.06f + flash * 0.4f, 0.28f, 0.30f)
                     drawMesh(ringMesh, px, py + 0.72f, pz, 0f, 0.49f, 0.35f, 0.49f, 0.94f, 0.74f, 0.24f, 1f, 0.42f, 0.28f, 0.06f)
                     drawMesh(cylMesh, px, py + 1.18f, pz, pr.yawDeg, 0.26f, 0.24f, 0.26f, 0.14f + flash, 0.42f + flash * 0.5f, 0.44f + flash * 0.4f, 1f, 0.05f, 0.18f, 0.20f)
-                    // Floating golden spirit seal glowing softly at mouth of urn
                     val bob = sin(t * 3.5f + pr.index) * 0.05f
                     drawMesh(sphereMesh, px, py + 1.44f + bob, pz, 0f, 0.14f, 0.16f, 0.14f, 0.98f, 0.88f, 0.42f, 0.90f, 0.95f, 0.76f, 0.22f)
+                    curSurfaceMode = 1f
                 }
             }
         }
+        curSurfaceMode = 0f
     }
 
     /** Renders elemental ground decals: Fire scorch rings, Water frost stars, Earth crater cracks, Air wind spirals. */
@@ -2527,17 +2835,15 @@ class AetherRenderer(
 
             when (el) {
                 ElementType.FIRE -> {
-                    // Articulated Hinokami Flame Dragon (horned head + glowing eyes + undulating serpent body!)
+                    // Articulated Sculpted Flame Dragon (blazing sculpted horns + roaring flame mane + undulating serpent!)
                     drawMeshEuler(sphereMesh, u.x, u.y, u.z, 0f, headingDeg, 0f, 0.92f, 0.78f, 1.38f, 1f, 0.34f, 0.04f, 0.95f * fade, 1f, 0.42f, 0.06f)
-                    drawMeshEuler(cubeMesh, u.x + u.dirX * 0.85f, u.y - 0.14f, u.z + u.dirZ * 0.85f, 10f, headingDeg, 0f, 0.66f, 0.42f, 1.05f, 1f, 0.58f, 0.10f, 0.95f * fade, 1f, 0.52f, 0.08f)
+                    drawMeshEuler(flameSculptMesh, u.x + u.dirX * 0.85f, u.y - 0.10f, u.z + u.dirZ * 0.85f, 82f, headingDeg, 0f, 0.74f, 1.18f, 0.62f, 1f, 0.58f, 0.10f, 0.95f * fade, 1f, 0.52f, 0.08f)
                     val tanX = -u.dirZ; val tanZ = u.dirX
                     for (side in handSides) {
-                        // Sweeping golden dragon antlers / flame horns
-                        drawMeshEuler(coneMesh, u.x + tanX * side * 0.58f - u.dirX * 0.35f, u.y + 0.68f, u.z + tanZ * side * 0.58f - u.dirZ * 0.35f, -38f, headingDeg, side * -32f, 0.22f, 1.65f, 0.22f, 1f, 0.86f, 0.24f, 0.96f * fade, 1f, 0.76f, 0.14f)
-                        // Fierce blazing eyes
+                        // Sweeping sculpted golden flame dragon horns
+                        drawMeshEuler(flameSculptMesh, u.x + tanX * side * 0.58f - u.dirX * 0.35f, u.y + 0.72f, u.z + tanZ * side * 0.58f - u.dirZ * 0.35f, -38f, headingDeg, side * -32f, 0.34f, 1.75f, 0.34f, 1f, 0.86f, 0.24f, 0.96f * fade, 1f, 0.76f, 0.14f)
                         drawMesh(sphereMesh, u.x + u.dirX * 0.55f + tanX * side * 0.46f, u.y + 0.26f, u.z + u.dirZ * 0.55f + tanZ * side * 0.46f, headingDeg, 0.17f, 0.12f, 0.16f, 1f, 0.98f, 0.65f, 1f, 1f, 0.95f, 0.45f)
                     }
-                    // Serpentine undulating body segments along spine ring buffer!
                     val n = u.spineCount
                     val oldest = (u.spineHead - n + UltimateSlot.SPINE_LEN) % UltimateSlot.SPINE_LEN
                     for (s in 0 until n) {
@@ -2546,18 +2852,18 @@ class AetherRenderer(
                         val segR = 0.28f + frac * 0.68f
                         val isCore = s % 2 == 0
                         drawMesh(sphereMesh, u.spineX[idx], u.spineY[idx], u.spineZ[idx], headingDeg + t * 180f, segR, segR * 0.88f, segR * 1.15f, if (isCore) 1f else 0.92f, if (isCore) 0.62f else 0.18f, if (isCore) 0.10f else 0.03f, 0.90f * fade, if (isCore) 0.95f else 0.45f, if (isCore) 0.45f else 0.12f, 0.04f)
-                        if (s % 3 == 0) {
-                            drawMeshEuler(ringMesh, u.spineX[idx], u.spineY[idx], u.spineZ[idx], 90f, headingDeg + t * 240f, 0f, segR * 1.48f, 0.34f, segR * 1.48f, 1f, 0.78f, 0.18f, 0.78f * fade, 1f, 0.56f, 0.08f)
+                        if (s % 2 == 0) {
+                            drawMeshEuler(flameSculptMesh, u.spineX[idx], u.spineY[idx] + segR * 0.75f, u.spineZ[idx], -22f, headingDeg + t * 150f, 0f, segR * 0.95f, segR * 1.65f, segR * 0.95f, 1f, 0.66f, 0.12f, 0.84f * fade, 1f, 0.48f, 0.06f)
                         }
                     }
                 }
                 ElementType.WATER -> {
-                    // Hokusai Tidal Water Dragon (Prussian blue wave serpent + white foam crest!)
+                    // Sculpted Glacier Ice & Tidal Water Dragon (crystalline antlers + wave crests!)
                     drawMeshEuler(sphereMesh, u.x, u.y, u.z, 0f, headingDeg, 0f, 0.96f, 0.78f, 1.44f, 0.08f, 0.48f, 0.96f, 0.94f * fade, 0.24f, 0.72f, 1f)
                     drawMeshEuler(waveArcMesh, u.x, u.y + 0.32f, u.z, -16f, headingDeg, 0f, 1.85f, 1.15f, 1.2f, 0.72f, 0.96f, 1f, 0.90f * fade, 0.45f, 0.88f, 1f)
                     val tanX = -u.dirZ; val tanZ = u.dirX
                     for (side in handSides) {
-                        drawMeshEuler(crystalMesh, u.x + tanX * side * 0.60f - u.dirX * 0.35f, u.y + 0.62f, u.z + tanZ * side * 0.60f - u.dirZ * 0.35f, -34f, headingDeg, side * -34f, 0.28f, 1.55f, 0.24f, 0.64f, 0.94f, 1f, 0.92f * fade, 0.42f, 0.86f, 1f)
+                        drawMeshEuler(iceClusterMesh, u.x + tanX * side * 0.60f - u.dirX * 0.35f, u.y + 0.66f, u.z + tanZ * side * 0.60f - u.dirZ * 0.35f, -34f, headingDeg, side * -34f, 0.56f, 1.68f, 0.52f, 0.64f, 0.94f, 1f, 0.94f * fade, 0.42f, 0.86f, 1f)
                         drawMesh(sphereMesh, u.x + u.dirX * 0.58f + tanX * side * 0.48f, u.y + 0.24f, u.z + u.dirZ * 0.58f + tanZ * side * 0.48f, headingDeg, 0.16f, 0.12f, 0.15f, 0.92f, 1f, 1f, 1f, 0.75f, 0.98f, 1f)
                     }
                     val n = u.spineCount
@@ -2568,42 +2874,41 @@ class AetherRenderer(
                         val segR = 0.28f + frac * 0.70f
                         val isFoam = s % 2 == 0
                         drawMesh(sphereMesh, u.spineX[idx], u.spineY[idx], u.spineZ[idx], headingDeg - t * 140f, segR, segR * 0.85f, segR * 1.18f, if (isFoam) 0.52f else 0.06f, if (isFoam) 0.90f else 0.42f, if (isFoam) 1f else 0.88f, 0.88f * fade, if (isFoam) 0.35f else 0.08f, if (isFoam) 0.72f else 0.44f, 0.92f)
-                        if (s % 3 == 0) {
-                            drawMeshEuler(ringMesh, u.spineX[idx], u.spineY[idx], u.spineZ[idx], 90f, headingDeg - t * 210f, 0f, segR * 1.55f, 0.30f, segR * 1.55f, 0.76f, 0.96f, 1f, 0.78f * fade, 0.40f, 0.82f, 1f)
+                        if (s % 2 == 0) {
+                            drawMeshEuler(iceClusterMesh, u.spineX[idx], u.spineY[idx] + segR * 0.65f, u.spineZ[idx], -18f, headingDeg, 0f, segR * 0.85f, segR * 1.35f, segR * 0.85f, 0.74f, 0.96f, 1f, 0.84f * fade, 0.38f, 0.80f, 1f)
                         }
                     }
                 }
                 ElementType.EARTH -> {
                     val gY = ArenaGeometry.getArenaHeight(u.targetX, u.targetZ) + 0.08f
-                    // Glowing jade impact target sigil ring on ground beneath falling meteor!
                     val warnPulse = 0.75f + sin(t * 22f) * 0.25f
                     drawMesh(ringMesh, u.x, gY, u.z, t * 140f, 4.4f * warnPulse, 0.32f, 4.4f * warnPulse, 0.28f, 0.96f, 0.45f, 0.82f * fade, 0.22f, 0.88f, 0.36f)
                     if (!u.impacted) {
-                        // Colossal spinning crystalline basalt meteor boulder + jade rune halo rings
-                        drawMeshEuler(crystalMesh, u.x, u.y, u.z, t * 190f, t * 145f, t * 90f, 2.35f, 2.95f, 2.25f, 0.32f, 0.26f, 0.20f, 1f, 0.16f, 0.65f, 0.24f)
+                        // Colossal spinning sculpted tectonic basalt Meteor Boulder + jade rune halo rings
+                        drawMeshEuler(boulderSculptMesh, u.x, u.y, u.z, t * 175f, t * 135f, t * 85f, 2.75f, 2.75f, 2.75f, 0.32f, 0.26f, 0.20f, 1f, 0.16f, 0.65f, 0.24f)
                         drawMeshEuler(ringMesh, u.x, u.y, u.z, 62f, t * 260f, 0f, 3.1f, 0.62f, 3.1f, 0.34f, 0.98f, 0.48f, 0.88f, 0.26f, 0.90f, 0.38f)
                         drawMeshEuler(ringMesh, u.x, u.y, u.z, -48f, -t * 220f, 22f, 2.65f, 0.48f, 2.65f, 1f, 0.66f, 0.18f, 0.76f, 0.90f, 0.45f, 0.10f)
                     } else {
-                        // Cracked half-buried monolith erupting from crater during post-impact fade
-                        drawMeshEuler(crystalMesh, u.x, gY + 0.6f, u.z, 14f, 28f, 18f, 1.8f * fade, 2.2f * fade, 1.7f * fade, 0.30f, 0.24f, 0.19f, fade, 0.20f * fade, 0.75f * fade, 0.28f * fade)
+                        drawMeshEuler(boulderSculptMesh, u.x, gY + 0.65f, u.z, 14f, 28f, 18f, 2.15f * fade, 2.15f * fade, 2.15f * fade, 0.30f, 0.24f, 0.19f, fade, 0.20f * fade, 0.75f * fade, 0.28f * fade)
                     }
                 }
                 ElementType.AIR -> {
-                    // Towering tapered cyclone tornado funnel of 9 counter-rotating wind rings!
-                    for (k in 0 until 9) {
-                        val frac = k.toFloat() / 8f
-                        val ry = u.y + 0.35f + frac * 6.8f
-                        val rx = 1.25f + frac * 2.35f
+                    // Colossal sculpted triple-helix Wind Vortex Funnel + swirling gale rings & blades!
+                    drawMeshEuler(windVortexMesh, u.x, u.y + 3.6f, u.z, 0f, t * 440f, 0f, 3.15f, 7.2f, 3.15f, 0.78f, 0.97f, 1.0f, 0.82f * fade, 0.32f, 0.74f, 0.84f)
+                    drawMeshEuler(windVortexMesh, u.x, u.y + 3.4f, u.z, 0f, -t * 360f + 60f, 0f, 2.10f, 6.6f, 2.10f, 0.92f, 1.0f, 1.0f, 0.72f * fade, 0.40f, 0.82f, 0.90f)
+                    for (k in 0 until 6) {
+                        val frac = k.toFloat() / 5f
+                        val ry = u.y + 0.45f + frac * 6.5f
+                        val rx = 1.35f + frac * 2.25f
                         val spin = t * (if (k % 2 == 0) 420f else -360f) + k * 48f
                         drawMeshEuler(
                             ringMesh, u.x, ry, u.z,
                             sin(t * 7f + k) * 9f, spin, cos(t * 6f + k) * 9f,
-                            rx, 0.56f, rx * 0.92f,
-                            0.74f, 0.96f, 1.0f, (0.86f - frac * 0.28f) * fade,
+                            rx, 0.52f, rx * 0.92f,
+                            0.74f, 0.96f, 1.0f, (0.82f - frac * 0.26f) * fade,
                             0.28f, 0.68f, 0.78f
                         )
                     }
-                    // Orbiting crescent wind blades
                     for (k in 0 until 3) {
                         val ang = t * 5.2f + k * 2.094f
                         drawMeshEuler(waveArcMesh, u.x + cos(ang) * 2.5f, u.y + 1.8f + k * 1.4f, u.z + sin(ang) * 2.5f, 78f, Math.toDegrees(-ang.toDouble()).toFloat(), 0f, 1.9f, 1.4f, 1.0f, 0.85f, 0.98f, 1f, 0.85f * fade, 0.42f, 0.84f, 0.95f)

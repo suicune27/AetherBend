@@ -87,22 +87,32 @@ object GlShaders {
         uniform float uTime;
         uniform sampler2D uShadowMap;
         uniform float uHasShadows;
+        // 0 = smooth character skin/cloth, 1 = carved ashlar stone blocks, 2 = brushed gold/metal, 3 = carved wood
+        uniform float uSurfaceMode;
 
-        // Multi-point dynamic lighting for active elemental projectiles (up to 6 live lights)
+        // Multi-point dynamic lighting for active elemental projectiles & walls (up to 6 live lights)
         uniform int uProjLightCount;
         uniform vec3 uProjLightPos[6];
         uniform vec3 uProjLightColor[6];
         uniform float uProjLightIntensity[6];
 
-        // -1 = Demon Slayer cel-shaded temple/fighters, 0 = Hinokami Fire, 1 = Hokusai Water, 2 = Stone/Earth, 3 = Wind
+        // -1 = PBR Three-Point + IBL temple/fighters, 0 = Fire Sculpt, 1 = Ice/Water Sculpt, 2 = Rock Sculpt, 3 = Wind Sculpt
         uniform float uToonStyle;
+        // 0 = Sky Temple, 1 = Frost Peak Sanctuary, 2 = Volcanic Magma Forge
+        uniform float uArenaTheme;
 
         out vec4 fragColor;
+
+        const float PI = 3.14159265;
 
         float hash21(vec2 p) {
             p = fract(p * vec2(127.1, 311.7));
             p += dot(p, p + 34.5);
             return fract(p.x * p.y);
+        }
+
+        float ignHash(vec2 pixel) {
+            return fract(52.9829189 * fract(dot(pixel, vec2(0.06711056, 0.00583715))));
         }
 
         float valueNoise(vec2 p) {
@@ -127,154 +137,329 @@ object GlShaders {
             return v;
         }
 
+        // 16-tap Rotated Vogel-Disk Soft Shadow PCF (2048x2048 shadow map)
         float sampleShadow(vec4 lightPos, vec3 N, vec3 L) {
             if (uHasShadows < 0.5) return 0.0;
             vec3 proj = lightPos.xyz / max(lightPos.w, 0.0001);
             proj = proj * 0.5 + 0.5;
-            if (proj.z > 1.0 || proj.x < 0.0 || proj.x > 1.0 || proj.y < 0.0 || proj.y > 1.0) {
+            if (proj.z > 0.998 || proj.x < 0.002 || proj.x > 0.998 || proj.y < 0.002 || proj.y > 0.998) {
                 return 0.0;
             }
-            float bias = max(0.0042 * (1.0 - dot(N, L)), 0.0014);
-            vec2 texelSize = vec2(1.0 / 1024.0);
-            float shadow = 0.0;
-            for (int x = -1; x <= 1; x++) {
-                for (int y = -1; y <= 1; y++) {
-                    float closest = texture(uShadowMap, proj.xy + vec2(float(x), float(y)) * texelSize).r;
-                    shadow += (proj.z - bias > closest) ? 1.0 : 0.0;
-                }
+            float ndl = max(dot(N, L), 0.0);
+            float bias = max(0.0026 * (1.0 - ndl), 0.00085);
+            vec2 texelSize = vec2(1.0 / 2048.0);
+            float rotAngle = ignHash(gl_FragCoord.xy) * 6.2831853;
+            float cs = cos(rotAngle);
+            float sn = sin(rotAngle);
+            mat2 rotM = mat2(cs, -sn, sn, cs);
+
+            float spread = 2.85;
+            float shadowAcc = 0.0;
+            for (int i = 0; i < 16; i++) {
+                float fi = float(i);
+                float r = sqrt((fi + 0.5) / 16.0);
+                float theta = fi * 2.3999632; // Golden angle
+                vec2 disk = rotM * (vec2(cos(theta), sin(theta)) * r * spread);
+                float closest = texture(uShadowMap, proj.xy + disk * texelSize).r;
+                shadowAcc += (proj.z - bias > closest) ? 1.0 : 0.0;
             }
-            return shadow / 9.0;
+            float edgeFade = smoothstep(0.0, 0.04, proj.x) * (1.0 - smoothstep(0.96, 1.0, proj.x))
+                           * smoothstep(0.0, 0.04, proj.y) * (1.0 - smoothstep(0.96, 1.0, proj.y));
+            return (shadowAcc / 16.0) * edgeFade;
         }
 
-        // Authentic Demon Slayer / Ukiyo-e / Sumi-e Elemental Breathing Shader (Balanced HDR - zero whitewash!)
+        // Analytic Sky-Dome Image-Based Lighting parameterized per 3D Arena Theme
+        vec3 evalSkyEnv(vec3 dir, float rough) {
+            vec3 d = normalize(dir);
+            float h = clamp(d.y * 0.5 + 0.5, 0.0, 1.0);
+            vec3 groundBounce;
+            vec3 horizonWarm;
+            vec3 midTint;
+            vec3 zenithCol;
+            vec3 sunTint;
+            vec3 fillTint;
+            vec3 avgSky;
+
+            if (uArenaTheme > 0.5 && uArenaTheme < 1.5) {
+                // Frost Peak Aurora IBL
+                groundBounce = vec3(0.055, 0.105, 0.165);
+                horizonWarm = vec3(0.18, 0.56, 0.72);
+                midTint = vec3(0.08, 0.34, 0.44);
+                zenithCol = vec3(0.025, 0.075, 0.19);
+                sunTint = vec3(0.78, 1.25, 1.55);
+                fillTint = vec3(0.24, 0.85, 0.72);
+                avgSky = vec3(0.14, 0.24, 0.34);
+            } else if (uArenaTheme >= 1.5) {
+                // Volcanic Magma Forge IBL
+                groundBounce = vec3(0.32, 0.08, 0.025);
+                horizonWarm = vec3(0.76, 0.22, 0.06);
+                midTint = vec3(0.28, 0.08, 0.09);
+                zenithCol = vec3(0.06, 0.035, 0.055);
+                sunTint = vec3(1.65, 0.68, 0.22);
+                fillTint = vec3(0.55, 0.18, 0.09);
+                avgSky = vec3(0.24, 0.10, 0.08);
+            } else {
+                // Twilight Sky Temple IBL
+                groundBounce = vec3(0.032, 0.030, 0.055);
+                horizonWarm = vec3(0.58, 0.20, 0.11);
+                midTint = vec3(0.20, 0.11, 0.25);
+                zenithCol = vec3(0.042, 0.072, 0.19);
+                sunTint = vec3(1.45, 0.74, 0.32);
+                fillTint = vec3(0.22, 0.36, 0.68);
+                avgSky = vec3(0.18, 0.14, 0.22);
+            }
+
+            vec3 sky = mix(groundBounce, horizonWarm, smoothstep(0.32, 0.50, h));
+            sky = mix(sky, midTint, smoothstep(0.50, 0.64, h));
+            sky = mix(sky, zenithCol, smoothstep(0.62, 0.94, h));
+
+            vec3 sunDir = normalize(vec3(-0.55, 0.21, -0.80));
+            float sunDot = max(dot(d, sunDir), 0.0);
+            float sunPow = mix(46.0, 3.5, rough * rough);
+            float sunGain = mix(1.85, 0.30, rough);
+            sky += sunTint * pow(max(sunDot, 0.0001), sunPow) * sunGain;
+
+            vec3 fillSkyDir = normalize(vec3(0.64, 0.36, 0.56));
+            float fillDot = max(dot(d, fillSkyDir), 0.0);
+            sky += fillTint * pow(max(fillDot, 0.0001), 3.0) * 0.38;
+
+            return mix(sky, avgSky, rough * rough * 0.45);
+        }
+
+        vec3 evalSkyIrradiance(vec3 N) {
+            float up = N.y * 0.5 + 0.5;
+            vec3 groundIrr;
+            vec3 horizonIrr;
+            vec3 zenithIrr;
+            vec3 biasTint;
+            if (uArenaTheme > 0.5 && uArenaTheme < 1.5) {
+                groundIrr = vec3(0.09, 0.14, 0.22);
+                horizonIrr = vec3(0.16, 0.32, 0.42);
+                zenithIrr = vec3(0.09, 0.22, 0.36);
+                biasTint = vec3(0.14, 0.32, 0.40);
+            } else if (uArenaTheme >= 1.5) {
+                groundIrr = vec3(0.28, 0.08, 0.03);
+                horizonIrr = vec3(0.36, 0.14, 0.06);
+                zenithIrr = vec3(0.11, 0.06, 0.09);
+                biasTint = vec3(0.36, 0.13, 0.04);
+            } else {
+                groundIrr = vec3(0.048, 0.042, 0.068);
+                horizonIrr = vec3(0.26, 0.15, 0.17);
+                zenithIrr = vec3(0.085, 0.125, 0.26);
+                biasTint = vec3(0.24, 0.11, 0.05);
+            }
+            vec3 irr = mix(groundIrr, horizonIrr, smoothstep(0.15, 0.55, up));
+            irr = mix(irr, zenithIrr, smoothstep(0.52, 0.95, up));
+            vec3 sunDir = normalize(vec3(-0.55, 0.21, -0.80));
+            float sunBias = max(dot(N, sunDir) * 0.5 + 0.5, 0.0);
+            irr += biasTint * sunBias * sunBias * 0.65;
+            return irr;
+        }
+
+        // Cook-Torrance GGX Specular Microfacet BRDF
+        float distGGX(float ndh, float rough) {
+            float a = rough * rough;
+            float a2 = a * a;
+            float denom = (ndh * ndh) * (a2 - 1.0) + 1.0;
+            return a2 / max(PI * denom * denom, 0.0001);
+        }
+
+        float geomSchlick(float ndx, float rough) {
+            float r = rough + 1.0;
+            float k = (r * r) * 0.125;
+            return ndx / max(ndx * (1.0 - k) + k, 0.0001);
+        }
+
+        vec3 fresnelSchlick(float cosTheta, vec3 F0) {
+            return F0 + (1.0 - F0) * pow(clamp(1.0 - cosTheta, 0.0, 1.0), 5.0);
+        }
+
+        vec3 fresnelSchlickRough(float cosTheta, vec3 F0, float rough) {
+            return F0 + (max(vec3(1.0 - rough), F0) - F0) * pow(clamp(1.0 - cosTheta, 0.0, 1.0), 5.0);
+        }
+
+        vec3 evalDirectLight(vec3 N, vec3 V, vec3 L, vec3 radiance, vec3 linearAlbedo, float metallic, float rough, vec3 F0) {
+            float ndl = max(dot(N, L), 0.0);
+            if (ndl <= 0.0001) return vec3(0.0);
+            vec3 H = normalize(V + L);
+            float ndv = max(dot(N, V), 0.001);
+            float ndh = max(dot(N, H), 0.0);
+            float hdv = max(dot(H, V), 0.0);
+
+            float D = distGGX(ndh, rough);
+            float G = geomSchlick(ndv, rough) * geomSchlick(ndl, rough);
+            vec3 F = fresnelSchlick(hdv, F0);
+
+            vec3 spec = (D * G * F) / max(4.0 * ndv * ndl, 0.001);
+            vec3 kD = (vec3(1.0) - F) * (1.0 - metallic);
+            return (kD * linearAlbedo / PI + spec) * radiance * ndl;
+        }
+
+        // Procedural Ashlar Stone Block Height & Mortar Mask (used for color + bump normal relief)
+        float stoneBlockHeight(vec2 uv, out float blockId, out float mortarMask) {
+            vec2 scaled = vec2(uv.x * 1.15, uv.y * 2.10);
+            float rowIdx = floor(scaled.y);
+            scaled.x += mod(rowIdx, 2.0) * 0.5;
+            vec2 cellId = floor(scaled);
+            vec2 cellUv = fract(scaled);
+            blockId = hash21(cellId);
+
+            // Beveled ashlar stone block margins + recessed mortar channel
+            float edgeX = min(cellUv.x, 1.0 - cellUv.x);
+            float edgeY = min(cellUv.y, 1.0 - cellUv.y);
+            float mortarX = smoothstep(0.018, 0.048, edgeX);
+            float mortarY = smoothstep(0.028, 0.072, edgeY);
+            mortarMask = mortarX * mortarY;
+
+            float bevelX = smoothstep(0.040, 0.120, edgeX);
+            float bevelY = smoothstep(0.062, 0.165, edgeY);
+            float blockFace = bevelX * bevelY;
+
+            // Fine chiseled mineral pores & subtle weathering grain
+            float mineral = fbm2(uv * 3.4 + blockId * 7.1) * 0.65 + valueNoise(uv * 11.5) * 0.35;
+            return mortarMask * (0.28 + 0.52 * blockFace) + mineral * 0.22;
+        }
+
+        // Sculpted Real Elemental Shaders (Fire, Ice, Rock, Wind) with Three-Point + IBL + Soft Shadow grounding
         vec4 shadeAnimeElement(vec3 N, vec3 V, vec3 L, float style) {
             float ndv = max(dot(N, V), 0.0);
-            float ndl = dot(N, L) * 0.5 + 0.5;
-            float band = smoothstep(0.30, 0.35, ndl) * 0.52 + smoothstep(0.64, 0.70, ndl) * 0.48;
-            float inkEdge = smoothstep(0.20, 0.34, ndv);
+            float ndl = max(dot(N, L), 0.0);
+            vec3 Lfill = normalize(vec3(0.64, 0.36, 0.56));
+            vec3 Lrim = normalize(vec3(0.32, 0.44, 0.84));
             float hNorm = clamp(vLocalPos.y + 0.5, 0.0, 1.0); // 0 = base, 1 = tip
 
             vec3 outCol = uColor.rgb;
             float outAlpha = uColor.a;
 
             if (style < 0.5) {
-                // REAL ROARING ANIME FIRE WALL (Hinokami Kagura): dense blazing curtain at base, wild licking flame tongues above!
-                vec2 fuv = vec2(vWorldPos.x * 1.9 + vWorldPos.z * 1.9, vWorldPos.y * 2.1 - uTime * 5.8);
+                // SCULPTED LIVING FIRE: volumetric core-to-ember gradient, roaring animated tongues, luminous silhouette!
+                vec2 fuv = vec2(vWorldPos.x * 1.9 + vWorldPos.z * 1.9, vWorldPos.y * 2.1 - uTime * 6.0);
                 float n = fbm2(fuv);
-                float lick = fbm2(vec2(fuv.x * 3.1 + sin(uTime * 3.2) * 0.35, fuv.y * 1.45 - uTime * 4.4));
-                float curl = sin(vWorldPos.x * 4.2 - vWorldPos.y * 3.1 - uTime * 8.2 + n * 4.5) * 0.5 + 0.5;
-                float edgeSoft = 1.0 - smoothstep(0.32, 0.54, abs(vLocalPos.x));
+                float lick = fbm2(vec2(fuv.x * 3.2 + sin(uTime * 3.4) * 0.35, fuv.y * 1.5 - uTime * 4.8));
+                float curl = sin(vWorldPos.x * 4.4 - vWorldPos.y * 3.2 - uTime * 8.6 + n * 4.6) * 0.5 + 0.5;
+                float facingCore = pow(ndv, 0.65);
 
-                // Grounded inferno core stays solid across the lower wall (zero floating stick gaps!)
-                float baseSolid = 1.0 - smoothstep(0.18, 0.52, hNorm);
-                float heat = clamp((1.0 - hNorm * 0.80) * 0.72 + n * 0.38 + lick * 0.28 + curl * 0.14 - 0.10, 0.0, 1.15);
+                float baseSolid = 1.0 - smoothstep(0.20, 0.56, hNorm);
+                float heat = clamp((1.0 - hNorm * 0.72) * 0.68 + n * 0.36 + lick * 0.26 + curl * 0.14 + facingCore * 0.18 - 0.12, 0.0, 1.25);
 
-                vec3 sootInk = vec3(0.06, 0.008, 0.010);
-                vec3 deepCrimson = vec3(0.42, 0.022, 0.012);
-                vec3 roaringRed = vec3(0.95, 0.12, 0.015);
-                vec3 blazeOrange = vec3(1.30, 0.44, 0.03);
-                vec3 hotAmber = vec3(1.52, 0.84, 0.14);
-                vec3 paleCore = vec3(1.70, 1.28, 0.48);
+                vec3 sootInk = vec3(0.08, 0.012, 0.014);
+                vec3 deepCrimson = vec3(0.46, 0.028, 0.012);
+                vec3 roaringRed = vec3(1.02, 0.14, 0.018);
+                vec3 blazeOrange = vec3(1.38, 0.48, 0.04);
+                vec3 hotAmber = vec3(1.62, 0.92, 0.18);
+                vec3 whiteCore = vec3(1.88, 1.46, 0.62);
 
-                outCol = deepCrimson;
-                if (heat > 0.30) outCol = roaringRed;
-                if (heat > 0.52) outCol = blazeOrange;
-                if (heat > 0.74) outCol = hotAmber;
-                if (heat > 0.96 && baseSolid > 0.18) outCol = paleCore;
+                outCol = mix(deepCrimson, roaringRed, smoothstep(0.20, 0.42, heat));
+                outCol = mix(outCol, blazeOrange, smoothstep(0.42, 0.64, heat));
+                outCol = mix(outCol, hotAmber, smoothstep(0.64, 0.86, heat));
+                outCol = mix(outCol, whiteCore, smoothstep(0.86, 1.08, heat) * (0.45 + 0.55 * baseSolid));
 
-                // Subtle ember darkening near very floor edge & flickering dark smoke curls at upper tips
-                float baseChar = smoothstep(0.0, 0.14, hNorm);
-                outCol = mix(deepCrimson * 0.65, outCol, 0.45 + 0.55 * baseChar);
-                float tipNoise = n + lick * 0.45 + curl * 0.22;
-                float tipCut = mix(smoothstep(hNorm * 0.92 - 0.08, hNorm * 0.92 + 0.16, tipNoise), 1.0, baseSolid);
-                float smokeRim = smoothstep(0.12, 0.30, ndv) * smoothstep(0.08, 0.32, tipCut);
-                outCol = mix(sootInk, outCol, mix(smokeRim, 1.0, baseSolid * 0.62));
-                outAlpha = uColor.a * clamp(tipCut * (0.68 + 0.32 * edgeSoft), 0.0, 1.0);
+                // Hot translucent flame rim & flickering tips
+                float baseChar = smoothstep(0.0, 0.12, hNorm);
+                outCol = mix(deepCrimson * 0.72, outCol, 0.48 + 0.52 * baseChar);
+                float tipNoise = n + lick * 0.44 + curl * 0.22;
+                float tipCut = mix(smoothstep(hNorm * 0.88 - 0.10, hNorm * 0.88 + 0.16, tipNoise), 1.0, baseSolid);
+                float smokeRim = smoothstep(0.10, 0.28, ndv) * smoothstep(0.08, 0.30, tipCut);
+                outCol = mix(sootInk, outCol, mix(smokeRim, 1.0, baseSolid * 0.66));
+                outAlpha = uColor.a * clamp(tipCut * 0.92 + baseSolid * 0.25, 0.0, 1.0);
                 if (outAlpha < 0.07) discard;
             } else if (style < 1.5) {
-                // REAL CRYSTALLINE GLACIER ICE & HOKUSAI WATER WALL: deep refractive indigo base, razor cyan facets, frost-white crests!
-                vec2 wuv = vec2(vWorldPos.x * 1.65 + vWorldPos.z * 1.65 - uTime * 0.35, vWorldPos.y * 2.15 - uTime * 0.55);
+                // SCULPTED CRYSTALLINE GLACIER ICE: refractive indigo core, IBL twilight sky reflection, razor frost facets!
+                vec2 wuv = vec2(vWorldPos.x * 1.7 + vWorldPos.z * 1.7 - uTime * 0.30, vWorldPos.y * 2.2 - uTime * 0.45);
                 float n = fbm2(wuv);
                 float vein = abs(valueNoise(wuv * 3.8) - valueNoise(wuv * 3.8 + vec2(0.14, 0.22)));
-                float crackLine = 1.0 - smoothstep(0.014, 0.042, vein);
-                float strata = sin(vWorldPos.y * 8.5 + n * 4.2 + vWorldPos.x * 2.4) * 0.5 + 0.5;
-                float frostCrest = smoothstep(0.64, 0.90, hNorm + n * 0.22);
-                float baseFrost = 1.0 - smoothstep(0.0, 0.20, hNorm);
+                float crackLine = 1.0 - smoothstep(0.012, 0.040, vein);
+                float strata = sin(vWorldPos.y * 8.2 + n * 4.0 + vWorldPos.x * 2.2) * 0.5 + 0.5;
+                float frostCrest = smoothstep(0.66, 0.92, hNorm + n * 0.20);
+                float baseFrost = 1.0 - smoothstep(0.0, 0.18, hNorm);
 
-                vec3 deepGlacier = vec3(0.025, 0.14, 0.42);
-                vec3 crystalBlue = vec3(0.06, 0.46, 0.88);
-                vec3 iceAqua = vec3(0.28, 0.82, 1.18);
-                vec3 frostWhite = vec3(1.18, 1.38, 1.56);
-                vec3 prussianEdge = vec3(0.02, 0.08, 0.26);
+                vec3 deepGlacier = vec3(0.025, 0.15, 0.44);
+                vec3 crystalBlue = vec3(0.07, 0.48, 0.90);
+                vec3 iceAqua = vec3(0.32, 0.84, 1.18);
+                vec3 frostWhite = vec3(1.20, 1.42, 1.62);
 
-                float depthVal = clamp(band * 0.48 + strata * 0.34 + hNorm * 0.28, 0.0, 1.0);
-                outCol = deepGlacier;
-                if (depthVal > 0.32) outCol = crystalBlue;
-                if (depthVal > 0.64) outCol = iceAqua;
+                // Smooth backlit subsurface transmittance through thin crystal edges
+                float backTransmit = pow(max(dot(V, -L), 0.0), 3.0) * (1.0 - ndv * 0.5);
+                float depthVal = clamp(ndl * 0.42 + max(dot(N, Lfill), 0.0) * 0.22 + strata * 0.26 + hNorm * 0.24, 0.0, 1.0);
+                outCol = mix(deepGlacier, crystalBlue, smoothstep(0.18, 0.54, depthVal));
+                outCol = mix(outCol, iceAqua, smoothstep(0.54, 0.86, depthVal));
+                outCol += vec3(0.18, 0.72, 1.05) * backTransmit * 0.75;
 
-                // Internal fractured ice veins & crisp diagonal frozen specular sheen
-                outCol = mix(outCol, frostWhite, crackLine * 0.58 + frostCrest * 0.82 + baseFrost * 0.28);
-                vec3 H = normalize(V + L);
-                float sharpGlint = smoothstep(0.76, 0.83, max(dot(N, H), 0.0));
-                float facetSheen = smoothstep(0.62, 0.80, abs(dot(N, normalize(vec3(0.4, 0.7, 0.5))))) * 0.24;
-                float sparkle = smoothstep(0.94, 0.99, valueNoise(vWorldPos.xz * 12.0 + vWorldPos.y * 9.0 + uTime * 0.4));
-                outCol += vec3(0.95, 1.18, 1.40) * (sharpGlint * 1.15 + facetSheen + sparkle * 0.85);
+                // Internal fractured frost veins + IBL sky-dome mirror reflection + GGX crystal glints
+                outCol = mix(outCol, frostWhite, crackLine * 0.56 + frostCrest * 0.74 + baseFrost * 0.24);
+                vec3 R = reflect(-V, N);
+                vec3 envRefl = evalSkyEnv(R, 0.10);
+                float fresnelIce = pow(clamp(1.0 - ndv, 0.0, 1.0), 3.0);
+                outCol = mix(outCol, envRefl * 1.45 + iceAqua * 0.55, clamp(0.18 + fresnelIce * 0.62, 0.0, 0.85));
 
-                // Subtle Fresnel icy rim + Prussian woodblock silhouette
-                float fresnelIce = pow(max(1.0 - ndv, 0.0001), 2.4);
-                outCol = mix(outCol, iceAqua * 1.25, fresnelIce * 0.48);
-                outCol = mix(prussianEdge, outCol, smoothstep(0.14, 0.28, ndv));
-                outAlpha = clamp(uColor.a * (0.76 + frostCrest * 0.20 + fresnelIce * 0.14), 0.0, 0.98);
+                vec3 Hkey = normalize(V + L);
+                float specKey = distGGX(max(dot(N, Hkey), 0.0), 0.14) * 0.12;
+                vec3 Hrim = normalize(V + Lrim);
+                float specRim = pow(max(dot(N, Hrim), 0.0), 28.0) * 0.65;
+                float sparkle = smoothstep(0.94, 0.99, valueNoise(vWorldPos.xz * 12.0 + vWorldPos.y * 9.0 + uTime * 0.35));
+                outCol += vec3(1.05, 1.25, 1.48) * (min(specKey, 1.6) + specRim + sparkle * 0.82);
+
+                outAlpha = clamp(uColor.a * (0.78 + frostCrest * 0.18 + fresnelIce * 0.16), 0.0, 0.97);
             } else if (style < 2.5) {
-                // REAL STRATIFIED BASALT & GRANITE ROCK WALL: heavy layered stone, grounded AO, recessed jade fissures!
-                vec2 euv = vec2(vWorldPos.x * 2.1 + vWorldPos.z * 1.9, vWorldPos.y * 2.8);
-                float rockN = fbm2(euv * 1.6);
-                float grain = valueNoise(euv * 6.5);
-                float strata = sin(vWorldPos.y * 7.2 + rockN * 3.8) * 0.5 + 0.5;
-                float cell = abs(valueNoise(euv * 2.6) - valueNoise(euv * 2.6 + vec2(0.18, 0.14)));
+                // SCULPTED VOLCANIC BASALT & GRANITE ROCK: bump relief, three-point + IBL + soft shadows + jade fissures!
+                vec3 blendW = abs(N);
+                blendW = blendW / max(blendW.x + blendW.y + blendW.z, 0.001);
+                vec2 uvXY = vWorldPos.xy * 1.65;
+                vec2 uvZY = vWorldPos.zy * 1.65;
+                vec2 uvXZ = vWorldPos.xz * 1.65;
+                float rockN = fbm2(uvXY) * blendW.z + fbm2(uvZY) * blendW.x + fbm2(uvXZ) * blendW.y;
+                float rockNx = fbm2(uvXY + vec2(0.06, 0.0)) * blendW.z + fbm2(uvZY + vec2(0.06, 0.0)) * blendW.x + fbm2(uvXZ + vec2(0.06, 0.0)) * blendW.y;
+                float rockNy = fbm2(uvXY + vec2(0.0, 0.06)) * blendW.z + fbm2(uvZY + vec2(0.0, 0.06)) * blendW.x + fbm2(uvXZ + vec2(0.0, 0.06)) * blendW.y;
+                vec3 bumpN = normalize(N + vec3(rockN - rockNx, rockN - rockNy, (rockN - rockNx) * 0.6) * 2.2);
+
+                vec2 euv = vec2(vWorldPos.x * 2.0 + vWorldPos.z * 1.9, vWorldPos.y * 2.6);
+                float grain = valueNoise(euv * 7.0);
+                float strata = sin(vWorldPos.y * 7.4 + rockN * 4.2) * 0.5 + 0.5;
+                float cell = abs(valueNoise(euv * 2.5) - valueNoise(euv * 2.5 + vec2(0.18, 0.14)));
                 float fissure = 1.0 - smoothstep(0.012, 0.036, cell);
-                float hatch = smoothstep(0.56, 0.66, sin((gl_FragCoord.x + gl_FragCoord.y) * 0.52) * 0.5 + 0.5);
-                float baseAo = mix(0.42, 1.0, smoothstep(0.0, 0.28, hNorm));
-                float dustTop = smoothstep(0.55, 0.88, max(N.y, 0.0));
+                float baseAo = mix(0.45, 1.0, smoothstep(0.0, 0.28, hNorm));
+                float dustTop = smoothstep(0.55, 0.90, max(bumpN.y, 0.0));
                 float pulse = 0.72 + 0.28 * sin(uTime * 4.2 + vWorldPos.y * 2.5);
 
-                vec3 sumiCrevice = vec3(0.025, 0.022, 0.028);
-                vec3 darkBasalt = vec3(0.11, 0.095, 0.085);
-                vec3 midGranite = vec3(0.27, 0.22, 0.175);
-                vec3 sunlitOchre = vec3(0.46, 0.37, 0.275);
-                vec3 dustyRim = vec3(0.58, 0.49, 0.38);
-                vec3 jadeVein = vec3(0.18, 1.10, 0.40) * pulse;
+                vec3 darkBasalt = vec3(0.09, 0.082, 0.078);
+                vec3 midGranite = vec3(0.25, 0.21, 0.17);
+                vec3 ochreDust = vec3(0.42, 0.35, 0.26);
+                vec3 rockAlbedo = mix(darkBasalt, midGranite, clamp(strata * 0.65 + (grain - 0.5) * 0.35, 0.0, 1.0));
+                rockAlbedo = mix(rockAlbedo, ochreDust, dustTop * 0.52);
+                rockAlbedo *= baseAo;
 
-                float litStep = band * 0.82 + strata * 0.22 + (grain - 0.5) * 0.20;
-                outCol = darkBasalt;
-                if (litStep > 0.36) outCol = midGranite;
-                if (litStep > 0.66) outCol = sunlitOchre;
-                outCol = mix(outCol, dustyRim, dustTop * 0.55);
-                if (litStep < 0.36) outCol = mix(outCol, sumiCrevice, hatch * 0.46);
-                outCol *= baseAo;
-                // Narrow recessed tectonic jade crack (dark edge framing glowing core)
-                float crackEdge = 1.0 - smoothstep(0.028, 0.060, cell);
-                outCol = mix(outCol, sumiCrevice, crackEdge * 0.55);
-                outCol = mix(outCol, jadeVein, fissure * 0.86);
-                outCol = mix(sumiCrevice, outCol, smoothstep(0.18, 0.30, ndv));
+                float sh = sampleShadow(vLightSpacePos, bumpN, L);
+                vec3 F0 = vec3(0.04);
+                vec3 rockLit = evalDirectLight(bumpN, V, L, vec3(1.62, 1.16, 0.76) * (1.0 - sh * 0.84), rockAlbedo, 0.05, 0.76, F0);
+                rockLit += evalDirectLight(bumpN, V, Lfill, vec3(0.32, 0.44, 0.78), rockAlbedo, 0.05, 0.80, F0);
+                rockLit += evalDirectLight(bumpN, V, Lrim, vec3(0.95, 0.56, 0.28), rockAlbedo, 0.05, 0.68, F0);
+                rockLit += rockAlbedo * evalSkyIrradiance(bumpN) * 0.85;
+
+                // Recessed glowing tectonic jade cracks carved into the basalt
+                float crackEdge = 1.0 - smoothstep(0.026, 0.058, cell);
+                vec3 jadeVein = vec3(0.20, 1.18, 0.42) * pulse;
+                outCol = mix(rockLit, vec3(0.02, 0.02, 0.025), crackEdge * 0.62);
+                outCol = mix(outCol, jadeVein, fissure * 0.88);
                 outAlpha = 1.0;
             } else {
-                // REAL SWEEPING WIND BREATHING GALE WALL: crisp calligraphy wind blades + swirling translucent mint streams!
+                // SCULPTED AERODYNAMIC WIND VORTEX & RIBBONS: silky spiral slipstreams + Fresnel luminous edges!
                 float angleW = (dot(vLocalPos.xz, vLocalPos.xz) > 0.0001) ? atan(vLocalPos.z, vLocalPos.x) : 0.0;
-                float swirl = sin(angleW * 5.0 + vWorldPos.y * 7.2 - uTime * 13.0) * 0.5 + 0.5;
-                float streak = fbm2(vec2(vWorldPos.x * 3.0 + uTime * 6.0, vWorldPos.y * 5.5 - uTime * 2.5));
-                float cut = smoothstep(0.40, 0.52, swirl * 0.72 + streak * 0.50);
-                float edgeFade = (1.0 - smoothstep(0.38, 0.55, abs(vLocalPos.x))) * smoothstep(0.0, 0.14, hNorm) * (1.0 - smoothstep(0.84, 1.0, hNorm));
-                vec3 inkTeal = vec3(0.03, 0.15, 0.22);
-                vec3 mintWind = vec3(0.26, 0.78, 0.74);
-                vec3 bladeWhite = vec3(1.22, 1.38, 1.48);
+                float swirl = sin(angleW * 5.0 + vWorldPos.y * 7.6 - uTime * 13.5) * 0.5 + 0.5;
+                float streak = fbm2(vec2(vWorldPos.x * 3.0 + uTime * 6.2, vWorldPos.y * 5.4 - uTime * 2.6));
+                float cut = smoothstep(0.36, 0.54, swirl * 0.70 + streak * 0.52);
+                float fresnelW = pow(clamp(1.0 - ndv, 0.0, 1.0), 2.0);
+                vec3 skyTint = evalSkyEnv(reflect(-V, N), 0.28);
+
+                vec3 deepTeal = vec3(0.05, 0.22, 0.28);
+                vec3 mintWind = vec3(0.28, 0.82, 0.78);
+                vec3 bladeWhite = vec3(1.26, 1.44, 1.54);
 
                 outCol = mix(mintWind, bladeWhite, cut);
-                outCol = mix(inkTeal, outCol, smoothstep(0.16, 0.34, ndv));
-                outAlpha = uColor.a * (0.20 + cut * 0.62) * (0.42 + 0.58 * edgeFade);
+                outCol = mix(deepTeal, outCol, smoothstep(0.12, 0.34, ndv));
+                outCol += (skyTint * 0.45 + bladeWhite * 0.35) * fresnelW;
+                outAlpha = uColor.a * (0.24 + cut * 0.56 + fresnelW * 0.22);
             }
 
-            // Gentle hit-flash tint instead of stacking huge white bloom wash!
             outCol += uEmissive * 0.16;
 
             float dist = length(uCameraPos - vWorldPos);
@@ -285,12 +470,12 @@ object GlShaders {
 
         void main() {
             vec3 N = normalize(vNormal);
-            vec3 L = normalize(uLightDir);
+            vec3 Lkey = normalize(uLightDir);
             vec3 V = normalize(uCameraPos - vWorldPos);
 
-            // Elemental VFX meshes route to authentic Ukiyo-e / Sumi-e Breathing Styles!
+            // Real sculpted elemental spells & barriers
             if (uToonStyle >= -0.25) {
-                fragColor = shadeAnimeElement(N, V, L, uToonStyle);
+                fragColor = shadeAnimeElement(N, V, Lkey, uToonStyle);
                 return;
             }
 
@@ -298,84 +483,171 @@ object GlShaders {
             float roughness = clamp(uMaterial.y, 0.06, 1.0);
             float emissiveMag = length(uEmissive);
             vec3 albedo = uColor.rgb;
+            float cavityAo = 1.0;
 
-            // Subtle carved stone tile & woodblock texture grain on low-emissive opaque temple geometry
-            if (emissiveMag < 0.25 && uColor.a > 0.96) {
-                float nA = valueNoise(vWorldPos.xz * 2.2 + vWorldPos.y * 0.8);
-                float nB = valueNoise(vWorldPos.xz * 7.5 + vWorldPos.y * 3.1);
-                float grain = (nA * 0.65 + nB * 0.35 - 0.5) * 0.09;
-                albedo = clamp(albedo + grain * (1.0 - metallic * 0.5), 0.0, 1.0);
-                if (vNormal.y > 0.72) {
-                    float r = length(vWorldPos.xz);
-                    float groove = smoothstep(0.025, 0.065, abs(fract(r * 0.58) - 0.5));
-                    float spoke = (r > 0.001) ? smoothstep(0.018, 0.055, abs(fract(atan(vWorldPos.z, vWorldPos.x) * 2.546) - 0.5)) : 1.0;
-                    float carved = 1.0 - groove * spoke;
-                    albedo *= (1.0 - carved * 0.28);
+            // Procedural Material & Triplanar Block Texture System (bump-mapped!)
+            if (emissiveMag < 0.28 && uColor.a > 0.95) {
+                if (uSurfaceMode > 0.5 && uSurfaceMode < 1.5) {
+                    // MODE 1: CARVED TEMPLE ASHLAR STONE BLOCKS (triplanar joints + beveled edges + normal bump relief!)
+                    vec3 bw = abs(N);
+                    bw = pow(max(bw, vec3(0.001)), vec3(4.0));
+                    bw /= (bw.x + bw.y + bw.z);
+
+                    float idXY, mXY;
+                    float hXY = stoneBlockHeight(vWorldPos.xy * 0.72, idXY, mXY);
+                    float idZY, mZY;
+                    float hZY = stoneBlockHeight(vWorldPos.zy * 0.72, idZY, mZY);
+                    float idXZ, mXZ;
+                    float hXZ = stoneBlockHeight(vWorldPos.xz * 0.62, idXZ, mXZ);
+
+                    float hCenter = hXY * bw.z + hZY * bw.x + hXZ * bw.y;
+                    float blockId = idXY * bw.z + idZY * bw.x + idXZ * bw.y;
+                    float mortarMask = mXY * bw.z + mZY * bw.x + mXZ * bw.y;
+
+                    // Finite-difference triplanar bump normal so stone block edges catch key/fill/rim specular!
+                    float eps = 0.025;
+                    float tmpId, tmpM;
+                    float hDx = stoneBlockHeight((vWorldPos.xy + vec2(eps, 0.0)) * 0.72, tmpId, tmpM) * bw.z
+                              + stoneBlockHeight((vWorldPos.zy + vec2(eps, 0.0)) * 0.72, tmpId, tmpM) * bw.x
+                              + stoneBlockHeight((vWorldPos.xz + vec2(eps, 0.0)) * 0.62, tmpId, tmpM) * bw.y;
+                    float hDy = stoneBlockHeight((vWorldPos.xy + vec2(0.0, eps)) * 0.72, tmpId, tmpM) * bw.z
+                              + stoneBlockHeight((vWorldPos.zy + vec2(0.0, eps)) * 0.72, tmpId, tmpM) * bw.x
+                              + stoneBlockHeight((vWorldPos.xz + vec2(0.0, eps)) * 0.62, tmpId, tmpM) * bw.y;
+
+                    vec3 bumpVec = vec3((hCenter - hDx) * 2.4, (hCenter - hDy) * 1.9, (hCenter - hDx) * 1.4);
+                    N = normalize(N + bumpVec * (1.0 - metallic * 0.65));
+
+                    // Per-block warm/cool natural granite tint + mineral grain + recessed mortar darkening
+                    vec3 blockTint = mix(vec3(0.91, 0.93, 0.98), vec3(1.07, 1.02, 0.95), blockId);
+                    float fineGrain = (valueNoise(vWorldPos.xz * 9.5 + vWorldPos.y * 5.2) - 0.5) * 0.085;
+                    albedo = clamp(albedo * blockTint + fineGrain, 0.0, 1.0);
+                    albedo = mix(albedo * 0.44, albedo, mortarMask);
+                    cavityAo = mix(0.55, 1.0, mortarMask);
+                    roughness = clamp(roughness + (1.0 - mortarMask) * 0.24 - (hCenter - 0.5) * 0.10, 0.14, 0.96);
+
+                    // Radial carved temple courtyard flagstones & sacred rings on horizontal arena floors
+                    if (vNormal.y > 0.72) {
+                        float r = length(vWorldPos.xz);
+                        float ringGroove = smoothstep(0.018, 0.056, abs(fract(r * 0.56) - 0.5));
+                        float spokeGroove = (r > 0.002) ? smoothstep(0.014, 0.048, abs(fract(atan(vWorldPos.z, vWorldPos.x) * 2.54648) - 0.5)) : 1.0;
+                        float floorCarve = 1.0 - ringGroove * spokeGroove;
+                        albedo *= (1.0 - floorCarve * 0.30);
+                        cavityAo *= (1.0 - floorCarve * 0.24);
+                    }
+                } else if (uSurfaceMode > 1.5 && uSurfaceMode < 2.5) {
+                    // MODE 2: BRUSHED ANTIQUE GOLD / FORGED METAL TRIM
+                    float brush = valueNoise(vec2(vWorldPos.x * 16.0 + vWorldPos.z * 16.0, vWorldPos.y * 4.5));
+                    albedo = clamp(albedo * (0.93 + brush * 0.14), 0.0, 1.0);
+                    roughness = clamp(roughness + (brush - 0.5) * 0.12, 0.10, 0.55);
+                } else if (uSurfaceMode > 2.5) {
+                    // MODE 3: CARVED TIMBER WOOD GRAIN (training dummies & temple beams)
+                    float woodRing = sin((vWorldPos.x * 11.0 + vWorldPos.z * 11.0) + fbm2(vWorldPos.xy * 3.0) * 5.0) * 0.5 + 0.5;
+                    float fiber = valueNoise(vec2(vWorldPos.x * 6.0 + vWorldPos.z * 6.0, vWorldPos.y * 24.0));
+                    albedo = clamp(albedo * (0.82 + woodRing * 0.24 + (fiber - 0.5) * 0.09), 0.0, 1.0);
+                    roughness = clamp(roughness + (1.0 - woodRing) * 0.16, 0.32, 0.92);
+                } else {
+                    // MODE 0: SCULPTED CHARACTER SKIN & WOVEN MARTIAL CLOTH
+                    float weave = valueNoise(vLocalPos.xy * 38.0 + vLocalPos.z * 38.0);
+                    albedo = clamp(albedo * (0.965 + weave * 0.07), 0.0, 1.0);
                 }
             }
 
             vec3 linearAlbedo = pow(max(albedo, vec3(0.001)), vec3(2.2));
-            float ndl = max(dot(N, L), 0.0);
-            float ndv = max(dot(N, V), 0.0);
-            float shadow = sampleShadow(vLightSpacePos, N, L);
+            vec3 F0 = mix(vec3(0.04), linearAlbedo, metallic);
+            float ndv = max(dot(N, V), 0.001);
+            float shadow = sampleShadow(vLightSpacePos, N, Lkey);
 
-            // Demon Slayer 3-step NPR Cel-Shading: crisp hard ink bands, deep indigo shadows, warm sunset key!
-            float litAmount = ndl * (1.0 - shadow * 0.88);
-            float toonBand = smoothstep(0.16, 0.195, litAmount) * 0.50 + smoothstep(0.54, 0.575, litAmount) * 0.50;
-            vec3 shadowTint = vec3(0.12, 0.095, 0.29);
-            vec3 midTint = vec3(0.54, 0.38, 0.44);
-            vec3 keyTint = vec3(1.36, 0.98, 0.64);
-            vec3 celTint = mix(shadowTint, midTint, clamp(toonBand * 2.0, 0.0, 1.0));
-            celTint = mix(celTint, keyTint, clamp((toonBand - 0.5) * 2.0, 0.0, 1.0));
-            vec3 colorOut = linearAlbedo * celTint;
-
-            // Woodblock diagonal sumi-e cross-hatching etched into deep shadow bands!
-            if (toonBand < 0.28 && emissiveMag < 0.2 && uColor.a > 0.96) {
-                float hatch = smoothstep(0.62, 0.70, sin((gl_FragCoord.x + gl_FragCoord.y) * 0.52) * 0.5 + 0.5);
-                colorOut *= mix(1.0, 0.70, hatch * 0.55);
+            // =========================================================================
+            // THREE-POINT STUDIO + ARENA-THEMED CINEMATIC LIGHTING
+            // =========================================================================
+            vec3 keyCol;
+            vec3 fillCol;
+            vec3 rimLow;
+            vec3 rimHigh;
+            vec3 rimDirect;
+            if (uArenaTheme > 0.5 && uArenaTheme < 1.5) {
+                // Frost Peak: Crisp glacial silver-blue key, emerald-cyan aurora fill, frost-white rim
+                keyCol = vec3(1.42, 1.62, 1.92);
+                fillCol = vec3(0.26, 0.72, 0.84);
+                rimLow = vec3(0.22, 0.88, 0.82);
+                rimHigh = vec3(0.88, 1.28, 1.65);
+                rimDirect = vec3(0.52, 0.88, 1.15);
+            } else if (uArenaTheme >= 1.5) {
+                // Magma Forge: Blazing molten amber key, ember-crimson fill, lava rim
+                keyCol = vec3(1.92, 1.02, 0.48);
+                fillCol = vec3(0.68, 0.24, 0.18);
+                rimLow = vec3(1.25, 0.34, 0.08);
+                rimHigh = vec3(1.55, 0.72, 0.26);
+                rimDirect = vec3(1.15, 0.48, 0.18);
+            } else {
+                // Sky Temple: Warm golden sunset key, cool cerulean-indigo fill, sunset rim
+                keyCol = vec3(1.78, 1.24, 0.78);
+                fillCol = vec3(0.32, 0.45, 0.82);
+                rimLow = vec3(0.28, 0.46, 0.92);
+                rimHigh = vec3(1.38, 0.72, 0.34);
+                rimDirect = vec3(0.92, 0.56, 0.30);
             }
 
-            // Crisp anime specular pop on gold trim, polished temple tiles & glossy armor
-            vec3 H = normalize(V + L);
-            float specCut = mix(0.90, 0.76, metallic * (1.0 - roughness * 0.5));
-            float specPop = smoothstep(specCut, specCut + 0.04, max(dot(N, H), 0.0)) * (1.0 - shadow * 0.7);
-            colorOut += mix(vec3(0.52, 0.44, 0.34), vec3(1.92, 1.54, 0.84), metallic) * specPop * (0.30 + metallic * 0.78);
+            // 1. KEY LIGHT casting 2048px soft shadows
+            vec3 keyRadiance = keyCol * (1.0 - shadow * 0.86);
+            vec3 directCol = evalDirectLight(N, V, Lkey, keyRadiance, linearAlbedo, metallic, roughness, F0);
 
-            // Primary dynamic burst/clash point light (quantized softly into cel-lit anime flash!)
+            // 2. FILL LIGHT lifting opposite shadow planes cleanly
+            vec3 Lfill = normalize(vec3(0.64, 0.38, 0.56));
+            directCol += evalDirectLight(N, V, Lfill, fillCol, linearAlbedo, metallic, min(roughness + 0.14, 1.0), F0);
+
+            // 3. RIM / BACK LIGHT sculpting silhouettes of arms, hair, pauldrons & stone!
+            vec3 Lrim = normalize(vec3(0.30, 0.44, 0.85));
+            float rimMask = pow(clamp(1.0 - ndv, 0.0, 1.0), 2.4);
+            float rimAlign = clamp(dot(N, Lrim) * 0.55 + 0.45, 0.0, 1.0);
+            vec3 rimColor = mix(rimLow, rimHigh, N.y * 0.5 + 0.5);
+            directCol += evalDirectLight(N, V, Lrim, rimDirect, linearAlbedo, metallic, roughness, F0);
+            directCol += rimColor * rimMask * rimAlign * (0.44 + metallic * 0.38) * cavityAo;
+
+            // Soft Subsurface Scattering warmth for character skin & POV arms/hands (Mode 0, warm skin hues)
+            if (uSurfaceMode < 0.5 && metallic < 0.15 && albedo.r > albedo.b * 1.15 && albedo.r > 0.45) {
+                float wrapKey = clamp((dot(N, Lkey) + 0.42) / 1.42, 0.0, 1.0) * (1.0 - shadow * 0.55);
+                float sssBand = wrapKey * (1.0 - max(dot(N, Lkey), 0.0));
+                directCol += linearAlbedo * vec3(1.10, 0.36, 0.18) * sssBand * 0.48;
+            }
+
+            // =========================================================================
+            // IMAGE-BASED LIGHTING (IBL): Analytic Twilight Sky-Dome Diffuse + Specular
+            // =========================================================================
+            vec3 F_ibl = fresnelSchlickRough(ndv, F0, roughness);
+            vec3 kD_ibl = (vec3(1.0) - F_ibl) * (1.0 - metallic);
+            vec3 irradiance = evalSkyIrradiance(N);
+            vec3 diffuseIBL = kD_ibl * linearAlbedo * irradiance * 1.08;
+
+            vec3 R = reflect(-V, N);
+            vec3 envSpec = evalSkyEnv(R, roughness);
+            float specOcc = mix(0.25, 1.0, cavityAo);
+            float brdfGain = (1.0 - roughness * 0.58);
+            vec3 specIBL = envSpec * F_ibl * brdfGain * specOcc * (0.85 + metallic * 0.65);
+
+            vec3 colorOut = directCol + (diffuseIBL + specIBL) * cavityAo;
+
+            // Primary dynamic burst/clash point light (GGX + diffuse splash)
             vec3 toGlow = uGlowPos - vWorldPos;
             float glowDist = length(toGlow);
             vec3 Lg = toGlow / max(glowDist, 0.01);
-            float gAtten = uGlowIntensity / (1.0 + glowDist * glowDist * 0.16);
-            float gStep = smoothstep(0.06, 0.18, max(dot(N, Lg), 0.0));
-            colorOut += linearAlbedo * uGlowColor * gAtten * (0.35 + gStep * 0.95);
+            float gAtten = uGlowIntensity / (1.0 + glowDist * glowDist * 0.15);
+            colorOut += evalDirectLight(N, V, Lg, uGlowColor * gAtten * 2.2, linearAlbedo, metallic, roughness, F0);
+            colorOut += linearAlbedo * uGlowColor * gAtten * 0.24;
 
-            // 6 live dynamic elemental wall & projectile lights painted as vivid cel-lit splashes across temple & robes!
+            // 6 live dynamic elemental projectile & wall point lights with realistic GGX highlights
             for (int i = 0; i < 6; i++) {
                 if (i >= uProjLightCount) break;
                 vec3 toP = uProjLightPos[i] - vWorldPos;
                 float d2 = dot(toP, toP);
-                if (d2 > 160.0) continue;
+                if (d2 > 170.0) continue;
                 float d = sqrt(max(d2, 0.001));
                 vec3 Lp = toP / d;
-                float pAtten = uProjLightIntensity[i] / (1.0 + d2 * 0.19);
-                float pStep = smoothstep(0.08, 0.24, max(dot(N, Lp), 0.0));
-                vec3 pHp = normalize(V + Lp);
-                float pSpec = smoothstep(0.82, 0.87, max(dot(N, pHp), 0.0)) * (0.28 + metallic * 0.65);
-                colorOut += (linearAlbedo * pStep * 1.25 + vec3(pSpec * 0.70)) * uProjLightColor[i] * pAtten;
+                float pAtten = uProjLightIntensity[i] / (1.0 + d2 * 0.17);
+                colorOut += evalDirectLight(N, V, Lp, uProjLightColor[i] * pAtten * 2.4, linearAlbedo, metallic, roughness, F0);
             }
 
-            // Crisp warm-sunset / cool-indigo anime rim light
-            float rimStep = smoothstep(0.55, 0.61, 1.0 - ndv);
-            float hemi = N.y * 0.5 + 0.5;
-            colorOut += mix(vec3(0.18, 0.34, 0.74), vec3(1.02, 0.56, 0.20), hemi) * rimStep * 0.46;
-
-            // Subtle graphic ink edge darkening on grazing world silhouettes (low-emissive opaque surfaces)
-            if (emissiveMag < 0.3 && uColor.a > 0.96 && vNormal.y < 0.82) {
-                float inkContour = smoothstep(0.14, 0.24, ndv);
-                colorOut = mix(vec3(0.025, 0.02, 0.045), colorOut, inkContour);
-            }
-
-            vec3 emissiveLin = pow(max(uEmissive, vec3(0.0)), vec3(1.45)) * 1.08;
+            vec3 emissiveLin = pow(max(uEmissive, vec3(0.0)), vec3(1.45)) * 1.12;
             colorOut += emissiveLin;
 
             float dist = length(uCameraPos - vWorldPos);
@@ -401,6 +673,7 @@ object GlShaders {
         precision mediump float;
         in vec3 vDir;
         uniform float uTime;
+        uniform float uArenaTheme;
         out vec4 fragColor;
 
         float hash21(vec2 p) {
@@ -434,62 +707,144 @@ object GlShaders {
         void main() {
             vec3 d = normalize(vDir);
             float h = clamp(d.y * 0.5 + 0.5, 0.0, 1.0);
+            vec3 col;
 
-            // Woodblock layered dusk palette: Prussian indigo -> twilight plum -> vermilion scroll glow
-            vec3 lowerVoid = vec3(0.014, 0.018, 0.052);
-            vec3 horizonVermilion = vec3(0.56, 0.14, 0.09);
-            vec3 horizonPlum = vec3(0.20, 0.065, 0.18);
-            vec3 midIndigo = vec3(0.032, 0.058, 0.17);
-            vec3 zenith = vec3(0.008, 0.016, 0.052);
+            if (uArenaTheme > 0.5 && uArenaTheme < 1.5) {
+                // ARENA 2: FROST PEAK SANCTUARY — Arctic Aurora Sky Dome
+                vec3 abyssIce = vec3(0.015, 0.045, 0.095);
+                vec3 glacierHoriz = vec3(0.14, 0.42, 0.58);
+                vec3 deepArctic = vec3(0.03, 0.11, 0.25);
+                vec3 polarZenith = vec3(0.010, 0.025, 0.075);
 
-            vec3 col = mix(lowerVoid, horizonVermilion, smoothstep(0.35, 0.49, h));
-            col = mix(col, horizonPlum, smoothstep(0.49, 0.58, h));
-            col = mix(col, midIndigo, smoothstep(0.56, 0.72, h));
-            col = mix(col, zenith, smoothstep(0.71, 0.95, h));
+                col = mix(abyssIce, glacierHoriz, smoothstep(0.34, 0.49, h));
+                col = mix(col, deepArctic, smoothstep(0.49, 0.68, h));
+                col = mix(col, polarZenith, smoothstep(0.66, 0.94, h));
 
-            // Graphic crimson-gold painted solar disk (ukiyo-e sun emblem!)
-            vec3 sunDir = normalize(vec3(-0.55, 0.21, -0.80));
-            float sunDot = max(dot(d, sunDir), 0.0001);
-            col += vec3(0.68, 0.22, 0.06) * pow(sunDot, 7.0) * 0.40;
-            col += vec3(1.10, 0.48, 0.16) * pow(sunDot, 40.0) * 0.62;
-            float sunDisk = smoothstep(0.9965, 0.9980, sunDot);
-            col = mix(col, vec3(2.25, 1.65, 0.95), sunDisk);
+                // Pale silver-cyan ice moon
+                vec3 moonDir = normalize(vec3(-0.55, 0.26, -0.78));
+                float moonDot = max(dot(d, moonDir), 0.0001);
+                col += vec3(0.24, 0.56, 0.85) * pow(moonDot, 8.0) * 0.35;
+                col += vec3(0.75, 0.96, 1.20) * pow(moonDot, 60.0) * 0.65;
+                col = mix(col, vec3(1.9, 2.1, 2.3), smoothstep(0.9972, 0.9985, moonDot));
 
-            // Crisp cel-banded ukiyo-e cloud silhouettes with golden bottom rims
-            if (d.y > 0.02) {
-                vec2 cloudUv = d.xz / (d.y + 0.18) * 1.55;
-                cloudUv.x += uTime * 0.012;
-                float c = fbm(cloudUv);
-                float mask = smoothstep(0.48, 0.53, c) * smoothstep(0.02, 0.18, d.y) * (1.0 - smoothstep(0.28, 0.94, d.y));
-                float rim = smoothstep(0.48, 0.55, c) * (1.0 - smoothstep(0.56, 0.64, c));
-                vec3 cloudShadow = vec3(0.04, 0.032, 0.095);
-                vec3 cloudMid = mix(vec3(0.28, 0.10, 0.16), vec3(0.62, 0.24, 0.12), pow(sunDot, 2.2));
-                vec3 cloudCol = mix(cloudShadow, cloudMid, smoothstep(0.54, 0.62, c));
-                cloudCol += vec3(0.92, 0.52, 0.18) * rim * (0.45 + sunDot * 0.75);
-                col = mix(col, cloudCol, mask * 0.88);
-            }
+                // Shimmering animated Northern Lights aurora curtains!
+                if (d.y > 0.04) {
+                    vec2 aUv = vec2(d.x * 2.4 + sin(d.z * 3.0 + uTime * 0.25) * 0.35, d.z * 1.4 - uTime * 0.06);
+                    float wave = fbm(aUv * 2.1);
+                    float ribbon = smoothstep(0.46, 0.62, wave) * smoothstep(0.05, 0.22, d.y) * (1.0 - smoothstep(0.38, 0.88, d.y));
+                    float vertCurtain = 0.6 + 0.4 * sin(d.x * 18.0 + wave * 9.0 + uTime * 1.4);
+                    vec3 auroraCol = mix(vec3(0.12, 0.95, 0.72), vec3(0.42, 0.38, 1.05), smoothstep(0.14, 0.52, d.y));
+                    col += auroraCol * ribbon * vertCurtain * 0.72;
+                }
 
-            // Swirling ink-wash cloud sea below floating temple
-            if (d.y < 0.01) {
-                vec2 abyssUv = d.xz / (abs(d.y) + 0.26) * 2.0;
-                abyssUv.x -= uTime * 0.016;
-                float sea = fbm(abyssUv);
-                float seaMask = smoothstep(0.38, 0.45, sea) * (1.0 - smoothstep(-0.22, 0.01, d.y));
-                vec3 seaCol = mix(vec3(0.025, 0.035, 0.10), vec3(0.26, 0.11, 0.19), smoothstep(0.45, 0.65, sea));
-                col = mix(col, seaCol, seaMask * 0.68);
-            }
+                // Frozen glacial mist sea below
+                if (d.y < 0.02) {
+                    vec2 mistUv = d.xz / (abs(d.y) + 0.26) * 2.2;
+                    mistUv.x += uTime * 0.014;
+                    float mist = fbm(mistUv);
+                    float mistMask = smoothstep(0.36, 0.48, mist) * (1.0 - smoothstep(-0.24, 0.02, d.y));
+                    col = mix(col, vec3(0.22, 0.52, 0.72), mistMask * 0.55);
+                }
 
-            if (d.y > 0.28) {
-                vec2 starCell = floor(d.xz / (d.y + 0.01) * 44.0);
-                float starSeed = hash21(starCell);
-                if (starSeed > 0.992) {
-                    float twinkle = 0.65 + 0.35 * sin(uTime * 3.5 + starSeed * 120.0);
-                    col += vec3(1.6, 1.7, 2.1) * twinkle * smoothstep(0.28, 0.68, d.y);
+                if (d.y > 0.22) {
+                    vec2 starCell = floor(d.xz / (d.y + 0.01) * 48.0);
+                    float starSeed = hash21(starCell);
+                    if (starSeed > 0.989) {
+                        float twinkle = 0.6 + 0.4 * sin(uTime * 4.0 + starSeed * 120.0);
+                        col += vec3(1.4, 1.9, 2.2) * twinkle * smoothstep(0.22, 0.62, d.y);
+                    }
+                }
+            } else if (uArenaTheme >= 1.5) {
+                // ARENA 3: VOLCANIC MAGMA FORGE — Smoldering Caldera Sky Dome
+                vec3 lavaAbyss = vec3(0.55, 0.12, 0.02);
+                vec3 calderaHoriz = vec3(0.74, 0.21, 0.04);
+                vec3 ashPlume = vec3(0.19, 0.055, 0.055);
+                vec3 obsidianZenith = vec3(0.032, 0.018, 0.028);
+
+                col = mix(lavaAbyss, calderaHoriz, smoothstep(0.30, 0.49, h));
+                col = mix(col, ashPlume, smoothstep(0.49, 0.64, h));
+                col = mix(col, obsidianZenith, smoothstep(0.62, 0.94, h));
+
+                // Eclipsed molten furnace sun
+                vec3 sunDir = normalize(vec3(-0.55, 0.20, -0.80));
+                float sunDot = max(dot(d, sunDir), 0.0001);
+                col += vec3(0.95, 0.26, 0.04) * pow(sunDot, 5.0) * 0.45;
+                col += vec3(1.45, 0.52, 0.12) * pow(sunDot, 34.0) * 0.68;
+                col = mix(col, vec3(2.3, 1.45, 0.55), smoothstep(0.9960, 0.9978, sunDot));
+
+                // Under-lit volcanic storm clouds glowing orange from caldera below
+                if (d.y > 0.01) {
+                    vec2 cUv = d.xz / (d.y + 0.20) * 1.65;
+                    cUv.x += uTime * 0.018;
+                    float c = fbm(cUv);
+                    float mask = smoothstep(0.44, 0.54, c) * smoothstep(0.01, 0.16, d.y) * (1.0 - smoothstep(0.32, 0.94, d.y));
+                    float underRim = smoothstep(0.44, 0.53, c) * (1.0 - smoothstep(0.54, 0.65, c));
+                    vec3 cloudCol = mix(vec3(0.07, 0.03, 0.035), vec3(0.24, 0.07, 0.04), smoothstep(0.52, 0.68, c));
+                    cloudCol += vec3(1.25, 0.42, 0.08) * underRim * 0.92;
+                    col = mix(col, cloudCol, mask * 0.92);
+                }
+
+                // Glowing cracked magma sea beneath the floating forge
+                if (d.y < 0.01) {
+                    vec2 lavaUv = d.xz / (abs(d.y) + 0.24) * 2.3;
+                    lavaUv.y -= uTime * 0.015;
+                    float l = fbm(lavaUv);
+                    float crack = smoothstep(0.52, 0.64, l);
+                    vec3 magmaSea = mix(vec3(0.10, 0.025, 0.015), vec3(1.45, 0.42, 0.06), crack);
+                    col = mix(col, magmaSea, (1.0 - smoothstep(-0.24, 0.01, d.y)) * 0.85);
+                }
+            } else {
+                // ARENA 1: TWILIGHT SKY TEMPLE — Woodblock Dusk Palette
+                vec3 lowerVoid = vec3(0.014, 0.018, 0.052);
+                vec3 horizonVermilion = vec3(0.56, 0.14, 0.09);
+                vec3 horizonPlum = vec3(0.20, 0.065, 0.18);
+                vec3 midIndigo = vec3(0.032, 0.058, 0.17);
+                vec3 zenith = vec3(0.008, 0.016, 0.052);
+
+                col = mix(lowerVoid, horizonVermilion, smoothstep(0.35, 0.49, h));
+                col = mix(col, horizonPlum, smoothstep(0.49, 0.58, h));
+                col = mix(col, midIndigo, smoothstep(0.56, 0.72, h));
+                col = mix(col, zenith, smoothstep(0.71, 0.95, h));
+
+                vec3 sunDir = normalize(vec3(-0.55, 0.21, -0.80));
+                float sunDot = max(dot(d, sunDir), 0.0001);
+                col += vec3(0.68, 0.22, 0.06) * pow(sunDot, 7.0) * 0.40;
+                col += vec3(1.10, 0.48, 0.16) * pow(sunDot, 40.0) * 0.62;
+                float sunDisk = smoothstep(0.9965, 0.9980, sunDot);
+                col = mix(col, vec3(2.25, 1.65, 0.95), sunDisk);
+
+                if (d.y > 0.02) {
+                    vec2 cloudUv = d.xz / (d.y + 0.18) * 1.55;
+                    cloudUv.x += uTime * 0.012;
+                    float c = fbm(cloudUv);
+                    float mask = smoothstep(0.48, 0.53, c) * smoothstep(0.02, 0.18, d.y) * (1.0 - smoothstep(0.28, 0.94, d.y));
+                    float rim = smoothstep(0.48, 0.55, c) * (1.0 - smoothstep(0.56, 0.64, c));
+                    vec3 cloudShadow = vec3(0.04, 0.032, 0.095);
+                    vec3 cloudMid = mix(vec3(0.28, 0.10, 0.16), vec3(0.62, 0.24, 0.12), pow(sunDot, 2.2));
+                    vec3 cloudCol = mix(cloudShadow, cloudMid, smoothstep(0.54, 0.62, c));
+                    cloudCol += vec3(0.92, 0.52, 0.18) * rim * (0.45 + sunDot * 0.75);
+                    col = mix(col, cloudCol, mask * 0.88);
+                }
+
+                if (d.y < 0.01) {
+                    vec2 abyssUv = d.xz / (abs(d.y) + 0.26) * 2.0;
+                    abyssUv.x -= uTime * 0.016;
+                    float sea = fbm(abyssUv);
+                    float seaMask = smoothstep(0.38, 0.45, sea) * (1.0 - smoothstep(-0.22, 0.01, d.y));
+                    vec3 seaCol = mix(vec3(0.025, 0.035, 0.10), vec3(0.26, 0.11, 0.19), smoothstep(0.45, 0.65, sea));
+                    col = mix(col, seaCol, seaMask * 0.68);
+                }
+
+                if (d.y > 0.28) {
+                    vec2 starCell = floor(d.xz / (d.y + 0.01) * 44.0);
+                    float starSeed = hash21(starCell);
+                    if (starSeed > 0.992) {
+                        float twinkle = 0.65 + 0.35 * sin(uTime * 3.5 + starSeed * 120.0);
+                        col += vec3(1.6, 1.7, 2.1) * twinkle * smoothstep(0.28, 0.68, d.y);
+                    }
                 }
             }
 
-            // Convert authored sRGB woodblock palette to linear HDR so the composite pass keeps
-            // deep indigo shadows and saturated sunset colors instead of washing them out.
             col = pow(max(col, vec3(0.0001)), vec3(2.2));
             fragColor = vec4(col, 1.0);
         }
@@ -845,10 +1200,36 @@ object GlShaders {
             vec3 bloomCol = texture(uBloom, sampleUv).rgb;
             vec3 hdr = sceneCol + bloomCol * uBloomStrength + shockGlow;
 
-            vec3 mapped = acesFilm(hdr * 0.94);
+            // =========================================================================
+            // CINEMATIC COLOR GRADING: ACES Filmic -> 3-Way Lift/Gamma/Gain -> S-Curve -> Vibrance
+            // =========================================================================
+            vec3 mapped = acesFilm(hdr * 0.98);
             mapped = pow(max(mapped, vec3(0.0001)), vec3(1.0 / 2.2));
 
-            // Crisp Demon Slayer manga focus lines (tapered ink wedges radiating from screen edges)
+            // 1. 3-Way Color Wheels: subtle cool twilight-teal shadow lift, crisp midtones, warm golden highlights
+            float luma0 = dot(mapped, vec3(0.2126, 0.7152, 0.0722));
+            float shWeight = pow(1.0 - clamp(luma0, 0.0, 1.0), 2.0);
+            float hiWeight = pow(clamp(luma0, 0.0, 1.0), 1.8);
+            vec3 liftTint = vec3(-0.016, -0.002, 0.026);   // Deep twilight slate-teal shadows
+            vec3 gainTint = vec3(1.055, 1.012, 0.945);    // Warm golden sunset highlights
+            mapped = mapped + liftTint * shWeight;
+            mapped = pow(max(mapped, vec3(0.0001)), vec3(0.985, 0.995, 1.015)); // Midtone gamma balance
+            mapped *= mix(vec3(1.0), gainTint, hiWeight);
+
+            // 2. Gentle Filmic S-Curve Contrast (silky shadow toe & highlight shoulder)
+            vec3 sCurve = mapped * mapped * (3.0 - 2.0 * mapped);
+            mapped = mix(mapped, sCurve, 0.24);
+
+            // 3. Selective Cinematic Vibrance (boosts subtle mid-saturation without clipping intense fire/ice)
+            float maxC = max(mapped.r, max(mapped.g, mapped.b));
+            float minC = min(mapped.r, min(mapped.g, mapped.b));
+            float sat = maxC - minC;
+            float luma1 = dot(mapped, vec3(0.2126, 0.7152, 0.0722));
+            float vibBoost = 0.22 * (1.0 - clamp(sat * 1.4, 0.0, 1.0));
+            mapped = mix(vec3(luma1), mapped, 1.0 + vibBoost);
+            mapped = clamp(mapped, 0.0, 1.0);
+
+            // Crisp manga speed lines during high-speed dash/flight/clashes
             if (uActionLines > 0.02 && dist > 0.20) {
                 float angle = atan(dir.y, dir.x);
                 float spokeCoord = (angle + 3.14159) * 16.0;
@@ -866,12 +1247,13 @@ object GlShaders {
                 mapped = mix(mapped, lineCol, line * uActionLines * 0.72);
             }
 
-            // Subtle traditional Japanese washi rice-paper grain texture
-            float paper = (hash21(floor(gl_FragCoord.xy * 0.5) + floor(uTime * 1.5)) - 0.5) * 0.028;
-            mapped = clamp(mapped + paper, 0.0, 1.0);
+            // Ultra-fine cinema film grain (stronger subtly in mid-shadows, clean in brights)
+            float grain = (hash21(gl_FragCoord.xy + fract(uTime * 17.3) * 120.0) - 0.5) * (0.016 + 0.010 * shWeight);
+            mapped = clamp(mapped + grain, 0.0, 1.0);
 
-            float vig = 1.0 - smoothstep(0.34, 0.95, dist);
-            mapped *= mix(0.72, 1.0, vig);
+            // Soft anamorphic optical vignette
+            float vig = 1.0 - smoothstep(0.32, 0.96, dist);
+            mapped *= mix(0.70, 1.0, vig);
 
             fragColor = vec4(mapped, 1.0);
         }
