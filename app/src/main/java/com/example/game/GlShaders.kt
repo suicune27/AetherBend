@@ -289,12 +289,12 @@ object GlShaders {
             float ndv = max(dot(N, V), 0.0);
             float shadow = sampleShadow(vLightSpacePos, N, L);
 
-            // Demon Slayer 3-step NPR Cel-Shading (cool indigo ink shadows + crisp sunset gold highlights!)
-            float litAmount = ndl * (1.0 - shadow * 0.82);
-            float toonBand = smoothstep(0.16, 0.22, litAmount) * 0.52 + smoothstep(0.54, 0.60, litAmount) * 0.48;
-            vec3 shadowTint = vec3(0.24, 0.20, 0.36);
-            vec3 midTint = vec3(0.66, 0.56, 0.58);
-            vec3 keyTint = vec3(1.52, 1.10, 0.74);
+            // Demon Slayer 3-step NPR Cel-Shading: crisp hard ink bands, deep violet shadows, warm sunset key!
+            float litAmount = ndl * (1.0 - shadow * 0.86);
+            float toonBand = smoothstep(0.17, 0.205, litAmount) * 0.50 + smoothstep(0.55, 0.585, litAmount) * 0.50;
+            vec3 shadowTint = vec3(0.13, 0.095, 0.28);
+            vec3 midTint = vec3(0.52, 0.36, 0.42);
+            vec3 keyTint = vec3(1.28, 0.94, 0.62);
             vec3 celTint = mix(shadowTint, midTint, clamp(toonBand * 2.0, 0.0, 1.0));
             celTint = mix(celTint, keyTint, clamp((toonBand - 0.5) * 2.0, 0.0, 1.0));
             vec3 colorOut = linearAlbedo * celTint;
@@ -335,9 +335,9 @@ object GlShaders {
             }
 
             // Crisp warm-sunset / cool-indigo anime rim light
-            float rimStep = smoothstep(0.58, 0.66, 1.0 - ndv);
+            float rimStep = smoothstep(0.56, 0.62, 1.0 - ndv);
             float hemi = N.y * 0.5 + 0.5;
-            colorOut += mix(vec3(0.18, 0.34, 0.72), vec3(0.88, 0.54, 0.22), hemi) * rimStep * 0.34;
+            colorOut += mix(vec3(0.16, 0.30, 0.68), vec3(0.96, 0.52, 0.18), hemi) * rimStep * 0.42;
 
             // Subtle graphic ink edge darkening on grazing world silhouettes (low-emissive opaque surfaces)
             if (emissiveMag < 0.3 && uColor.a > 0.96 && vNormal.y < 0.82) {
@@ -458,6 +458,9 @@ object GlShaders {
                 }
             }
 
+            // Convert authored sRGB woodblock palette to linear HDR so the composite pass keeps
+            // deep indigo shadows and saturated sunset colors instead of washing them out.
+            col = pow(max(col, vec3(0.0)), vec3(2.2));
             fragColor = vec4(col, 1.0);
         }
     """
@@ -477,7 +480,7 @@ object GlShaders {
         void main() {
             vec4 clip = uVP * vec4(aPos, 1.0);
             gl_Position = clip;
-            gl_PointSize = clamp((aSize * uPointScale) / max(clip.w, 0.6), 3.0, 128.0);
+            gl_PointSize = clamp((aSize * uPointScale) / max(clip.w, 0.6), 3.0, 96.0);
             vColor = aColor;
             vKind = aKind;
             vSeed = fract(sin(dot(aPos.xy, vec2(12.9898, 78.233))) * 43758.5453);
@@ -497,7 +500,7 @@ object GlShaders {
             float d = length(p);
             if (d > 1.0) discard;
 
-            vec3 linCol = pow(max(vColor.rgb, vec3(0.0)), vec3(1.35)) * 1.45;
+            vec3 linCol = min(pow(max(vColor.rgb, vec3(0.0)), vec3(1.35)) * 1.12, vec3(1.9));
             float alpha = vColor.a;
             vec3 rgb = linCol;
 
@@ -508,7 +511,7 @@ object GlShaders {
                     float c = cos(ang); float s = sin(ang);
                     vec2 cp = vec2(c * p.x - s * p.y, s * p.x + c * p.y);
                     float chip = step(max(abs(cp.x) * 1.35, abs(cp.y) * 0.92), 0.56);
-                    rgb = mix(vec3(0.18, 0.03, 0.03), vec3(1.95, 0.68, 0.08), step(0.42, vSeed));
+                    rgb = mix(vec3(0.22, 0.04, 0.03), vec3(1.45, 0.52, 0.06), step(0.42, vSeed));
                     alpha *= chip;
                 } else {
                     float wob = sin(p.y * 5.0 - uTime * 16.0 + vSeed * 6.28) * 0.14;
@@ -517,7 +520,9 @@ object GlShaders {
                     float outer = 1.0 - smoothstep(0.68, 0.78, fd);
                     float mid = 1.0 - smoothstep(0.38, 0.45, fd);
                     float core = 1.0 - smoothstep(0.16, 0.22, fd);
-                    rgb = vec3(1.25, 0.14, 0.02) * outer + vec3(1.58, 0.62, 0.08) * mid + vec3(2.3, 2.08, 1.38) * core;
+                    vec3 flame = mix(vec3(0.95, 0.10, 0.02), vec3(1.45, 0.46, 0.06), mid);
+                    flame = mix(flame, vec3(1.85, 1.52, 0.78), core);
+                    rgb = flame;
                     alpha *= outer;
                 }
             } else if (vKind < 1.5) {
@@ -526,7 +531,7 @@ object GlShaders {
                 float hole = 1.0 - smoothstep(0.28, 0.36, length(p - vec2(0.28, 0.26)));
                 float crescent = clamp(blob - hole * 0.85, 0.0, 1.0);
                 float glint = 1.0 - smoothstep(0.16, 0.24, length(p - vec2(-0.28, -0.22)));
-                rgb = mix(vec3(0.08, 0.62, 1.28), vec3(2.15, 2.30, 2.48), clamp(glint + 0.38, 0.0, 1.0));
+                rgb = mix(vec3(0.05, 0.42, 1.0), vec3(1.35, 1.62, 1.85), clamp(glint + 0.38, 0.0, 1.0));
                 alpha *= clamp(crescent * 0.95 + blob * 0.25, 0.0, 1.0);
             } else if (vKind < 2.5) {
                 // STONE BREATHING: ink-edged angular rock diamond chips with jade pulse edge
@@ -536,7 +541,7 @@ object GlShaders {
                 float diam = abs(rp.x) * 1.15 + abs(rp.y) * 0.88;
                 float body = 1.0 - smoothstep(0.62, 0.68, diam);
                 float edge = smoothstep(0.46, 0.52, diam) * body;
-                rgb = mix(vec3(0.44, 0.36, 0.24), vec3(0.46, 1.98, 0.72), edge);
+                rgb = mix(vec3(0.44, 0.36, 0.24), vec3(0.30, 1.30, 0.48), edge);
                 alpha *= body;
             } else if (vKind < 3.5) {
                 // WIND BREATHING: razor-sharp crescent brush-slash stroke!
@@ -545,14 +550,14 @@ object GlShaders {
                 vec2 ap = vec2(c * p.x - s * p.y, s * p.x + c * p.y);
                 float ring = smoothstep(0.42, 0.50, d) * (1.0 - smoothstep(0.68, 0.76, d));
                 float crescent = smoothstep(-0.22, 0.28, ap.x);
-                rgb = mix(vec3(0.32, 1.02, 0.96), vec3(2.18, 2.35, 2.46), crescent);
+                rgb = mix(vec3(0.22, 0.78, 0.74), vec3(1.35, 1.58, 1.72), crescent);
                 alpha *= ring * crescent;
             } else {
                 // SAKUGA 4-POINT IMPACT STAR FLARE (classic anime clash flash!)
                 float spikeX = pow(max(0.0, 1.0 - abs(p.y) * 4.5), 2.0) * (1.0 - d);
                 float spikeY = pow(max(0.0, 1.0 - abs(p.x) * 4.5), 2.0) * (1.0 - d);
                 float star = clamp(spikeX + spikeY + pow(1.0 - d, 4.2), 0.0, 1.6);
-                rgb = linCol * star + vec3(2.5, 2.3, 1.8) * pow(1.0 - d, 4.0);
+                rgb = linCol * star + vec3(1.55, 1.42, 1.08) * pow(1.0 - d, 4.0);
                 alpha *= clamp(star, 0.0, 1.0);
             }
 
@@ -623,7 +628,7 @@ object GlShaders {
                 vec3 sumiCrimson = vec3(0.09, 0.012, 0.018);
                 vec3 crimson = vec3(0.88, 0.08, 0.02);
                 vec3 vermilion = vec3(1.68, 0.44, 0.03);
-                vec3 goldWhite = vec3(2.45, 2.05, 1.05);
+                vec3 goldWhite = vec3(1.55, 1.32, 0.80);
 
                 float body = v / max(limit, 0.01);
                 rgb = goldWhite;
@@ -646,7 +651,7 @@ object GlShaders {
                 vec3 prussianInk = vec3(0.015, 0.04, 0.16);
                 vec3 indigo = vec3(0.04, 0.22, 0.68);
                 vec3 cerulean = vec3(0.10, 0.68, 1.32);
-                vec3 whiteFoam = vec3(2.18, 2.34, 2.52);
+                vec3 whiteFoam = vec3(1.40, 1.58, 1.78);
 
                 rgb = mix(cerulean, indigo, step(0.48, body));
                 rgb = mix(rgb, prussianInk, woodGrain * 0.36);
@@ -663,7 +668,7 @@ object GlShaders {
 
                 vec3 sumi = vec3(0.03, 0.025, 0.028);
                 vec3 stone = vec3(0.46, 0.38, 0.24);
-                vec3 jade = vec3(0.38, 1.98, 0.66);
+                vec3 jade = vec3(0.28, 1.35, 0.50);
                 rgb = mix(stone, jade, clamp(vein + step(v / max(limit, 0.01), 0.36) * 0.8, 0.0, 1.0));
                 rgb = mix(rgb, sumi, inkBorder);
                 alpha = taper * vColor.a;
@@ -678,7 +683,7 @@ object GlShaders {
                 if (m < 0.08) discard;
                 vec3 inkTeal = vec3(0.06, 0.18, 0.24);
                 vec3 mint = vec3(0.44, 1.18, 1.05);
-                vec3 white = vec3(2.2, 2.38, 2.52);
+                vec3 white = vec3(1.42, 1.62, 1.80);
                 rgb = mix(mint, white, stroke1);
                 rgb = mix(rgb, inkTeal, ink1 * (1.0 - stroke1));
                 alpha = m * taper * vColor.a;
@@ -709,9 +714,9 @@ object GlShaders {
         void main() {
             vec3 col = texture(uScene, vUv).rgb;
             float luma = dot(col, vec3(0.2126, 0.7152, 0.0722));
-            float soft = clamp((luma - 0.90) / 0.52, 0.0, 1.0);
+            float soft = clamp((luma - 1.05) / 0.55, 0.0, 1.0);
             float weight = smoothstep(0.0, 1.0, soft);
-            fragColor = vec4(col * weight * 0.92, 1.0);
+            fragColor = vec4(min(col, vec3(3.0)) * weight * 0.88, 1.0);
         }
     """
 
@@ -809,16 +814,25 @@ object GlShaders {
             vec3 bloomCol = texture(uBloom, sampleUv).rgb;
             vec3 hdr = sceneCol + bloomCol * uBloomStrength + shockGlow;
 
-            vec3 mapped = acesFilm(hdr * 0.88);
-            mapped = pow(mapped, vec3(1.0 / 2.15));
+            vec3 mapped = acesFilm(hdr * 0.94);
+            mapped = pow(mapped, vec3(1.0 / 2.2));
 
-            // Subtle Demon Slayer radial manga speed lines around screen edges on dash/flight/impact/Avatar State!
+            // Crisp Demon Slayer manga focus lines (tapered ink wedges radiating from screen edges)
             if (uActionLines > 0.02) {
                 float angle = atan(dir.y, dir.x);
-                float spokeSeed = floor((angle + 3.14159) * 14.0);
-                float flick = hash21(vec2(spokeSeed, floor(uTime * 18.0)));
-                float spike = smoothstep(0.68, 0.84, flick) * smoothstep(0.28, 0.56, dist);
-                mapped = mix(mapped, vec3(0.98, 0.94, 0.86), spike * uActionLines * 0.55);
+                float spokeCoord = (angle + 3.14159) * 16.0;
+                float spokeId = floor(spokeCoord);
+                float spokeFrac = abs(fract(spokeCoord) - 0.5) * 2.0;
+                float frame = floor(uTime * 14.0);
+                float seedA = hash21(vec2(spokeId, frame));
+                float seedB = hash21(vec2(spokeId + 19.0, frame));
+                float active = smoothstep(0.52, 0.60, seedA);
+                float thickness = 0.18 + 0.34 * seedB;
+                float width = 1.0 - smoothstep(thickness * 0.55, thickness, spokeFrac);
+                float radial = smoothstep(0.26, 0.60, dist);
+                float line = active * width * radial;
+                vec3 lineCol = mix(vec3(0.97, 0.94, 0.88), vec3(0.05, 0.03, 0.09), step(0.86, seedB));
+                mapped = mix(mapped, lineCol, line * uActionLines * 0.72);
             }
 
             // Subtle traditional Japanese washi rice-paper grain texture
